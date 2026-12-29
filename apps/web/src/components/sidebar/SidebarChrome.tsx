@@ -1,10 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react";
+import { useGT } from "gt-react";
 import { memo } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 
 import { APP_BASE_NAME, APP_VERSION } from "../../branding";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { isHomeDraftOpen } from "../../homeDraft";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { cn } from "../../lib/utils";
 import {
@@ -19,14 +21,15 @@ import {
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
 import { Badge } from "../ui/badge";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SidebarAccountControl } from "../clerk/SidebarAccountControl";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 import { SidebarFooter, SidebarMenu, SidebarTrigger } from "../ui/sidebar";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
+import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { observeResize } from "~/lib/observeResize";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
@@ -35,6 +38,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
 }) {
   const stageLabel = useEnvironmentStageLabel();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
+  const gt = useGT();
   // Fork: Forma's header honors the pill mode only; the stage artwork stays out.
   const pillLabel =
     environmentIdentificationMode === "pill"
@@ -57,12 +61,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
     >
       <SidebarTrigger className="relative z-10 md:hidden" />
       <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2 pl-1">
-        <Tooltip>
-          <TooltipTrigger render={<SidebarBrand />} />
-          <TooltipPopup side="bottom" sideOffset={2}>
-            Version {APP_VERSION}
-          </TooltipPopup>
-        </Tooltip>
+        <SidebarBrand />
         {isElectron ? (
           <div className="hidden shrink-0 items-center gap-0.5 md:flex">
             <HistoryNavigationButton direction="back" />
@@ -75,17 +74,16 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           </Badge>
         ) : null}
       </div>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <SidebarTrigger
-              className="relative z-10 hidden shrink-0 md:-mr-2 md:inline-flex"
-              data-testid="desktop-sidebar-collapse-trigger"
-            />
-          }
-        />
-        <TooltipPopup side="bottom">Collapse sidebar</TooltipPopup>
-      </Tooltip>
+      <SharedTooltipTrigger
+        render={
+          <SidebarTrigger
+            className="relative z-10 hidden shrink-0 md:-mr-2 md:inline-flex"
+            data-testid="desktop-sidebar-collapse-trigger"
+          />
+        }
+        label={gt`Collapse sidebar`}
+        side="bottom"
+      />
     </div>
   );
 });
@@ -130,7 +128,8 @@ export function SidebarBrandWidthProbe({
 function HistoryNavigationButton({ direction }: { direction: HistoryDirection }) {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const enabled = useCanNavigateHistory(direction);
-  const label = direction === "back" ? "Go back" : "Go forward";
+  const gt = useGT();
+  const label = direction === "back" ? gt`Go back` : gt`Go forward`;
   const shortcutLabel = shortcutLabelForCommand(
     keybindings,
     direction === "back" ? "navigation.back" : "navigation.forward",
@@ -150,14 +149,29 @@ function HistoryNavigationButton({ direction }: { direction: HistoryDirection })
 }
 
 function SidebarBrand() {
+  const gt = useGT();
+  const router = useRouter();
   return (
-    <Link
-      aria-label="Go to threads"
-      className="sidebar-brand h-7 w-fit min-w-0 shrink-0 items-center gap-2 overflow-hidden rounded-md text-foreground outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset"
-      to="/"
+    <SharedTooltipTrigger
+      render={
+        <Link
+          aria-label={gt`Go to threads`}
+          className="sidebar-brand h-7 w-fit min-w-0 shrink-0 items-center gap-2 overflow-hidden rounded-md text-foreground outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset"
+          onClick={(event) => {
+            // Modified clicks open another tab or window.
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            // Home would replace itself with this same draft, leaving a duplicate Back stop.
+            if (isHomeDraftOpen(router)) event.preventDefault();
+          }}
+          to="/"
+        />
+      }
+      label={gt`Version ${{ version: APP_VERSION }}`}
+      side="bottom"
+      sideOffset={2}
     >
       <FormaWordmark />
-    </Link>
+    </SharedTooltipTrigger>
   );
 }
 
@@ -175,17 +189,22 @@ function FormaWordmark() {
 
 // Fork: Forma's footer carries the account control; the utility row lives in
 // its menu. The undo notice sits here so it never covers a thread.
-export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
+export const SidebarChromeFooter = memo(function SidebarChromeFooter({
+  isElectron,
+}: {
+  isElectron: boolean;
+}) {
   return (
-    <SidebarFooter size="inset">
+    <SidebarFooter className="@container" size="inset">
       <SidebarThreadUndoNotice />
       <SidebarProviderUpdatePill />
       <SidebarUpdateArchitectureWarning />
-      <div className="flex items-center gap-1">
+      <div className={cn("flex items-center gap-1", isElectron && "drag-region")}>
         <div className="min-w-0 flex-1">
           <SidebarAccountControl variant="v2" />
         </div>
-        <SidebarMenu className="w-auto shrink-0 flex-row">
+        <SidebarMenu className="w-auto shrink-0 flex-row items-center">
+          <SidebarHostPressureWarning />
           <SidebarUpdatePill />
         </SidebarMenu>
       </div>

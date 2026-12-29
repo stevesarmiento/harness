@@ -1,15 +1,9 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-/**
- * Fork: reset component preview state.
- *
- * Fork databases carry preview state written under the old field names
- * (`previewConfig` / `previewWorkspaceRecords`) and old prompt contracts.
- * Clear projected columns and strip the legacy payload fields so the
- * re-ported component preview system starts from a clean slate under the
- * `componentPreviewWorkspaceRecords` field.
- */
+// Fork: fork databases carry preview state under the old `previewConfig` /
+// `previewWorkspaceRecords` field names and prompt contracts. This clears the projected columns
+// and strips the legacy payload fields.
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 

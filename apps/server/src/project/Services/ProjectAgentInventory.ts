@@ -1,4 +1,4 @@
-import type { ServerLocalAgentInventory } from "@t3tools/contracts";
+import type { ServerLocalAgentInventory } from "@t3tools/contracts/localAgents";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 

@@ -1,4 +1,8 @@
-import { DEFAULT_APP_ICON_ID, type AppIconId, type ClientSettings } from "@t3tools/contracts";
+import {
+  type AppIconId,
+  type ClientSettings,
+  DEFAULT_APP_ICON_ID,
+} from "@t3tools/contracts/settings";
 
 import { APP_DEFAULT_ICON_ID, APP_STAGE_LABEL } from "./branding";
 
@@ -19,6 +23,7 @@ const customAppIconIds = [
 
 const DEFAULT_APP_ICON_OPTION: AppIconOption = {
   id: "default",
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- Forma icon names are shown as written
   label: `Default (${APP_STAGE_LABEL})`,
   previewSrc: `/app-icons/${APP_DEFAULT_ICON_ID}.png`,
   faviconHref: `/app-icons/${APP_DEFAULT_ICON_ID}.png`,

@@ -1,8 +1,11 @@
-import type { ProviderInteractionMode } from "@t3tools/contracts";
+import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
+import { T, useGT, useMessages } from "gt-react";
 import {
   IconBookmark as BookmarkIcon,
   IconCheckmark as CheckIcon,
   IconCubeTransparent as SkillIcon,
+  IconFolder as FolderIcon,
+  IconKey as KeyIcon,
   IconPlusCircleFill as PlusCircleIcon,
 } from "symbols-react";
 
@@ -25,7 +28,8 @@ const ImageUploadIcon = ({ className }: { className?: string }) => (
 
 const modeOrder: ReadonlyArray<ProviderInteractionMode> = ["default", "plan"];
 
-// Fork: Forma's single entry point for attach, skills, stash and the interaction mode.
+// Fork: Forma's single entry point for attach (files, folder, secret), skills, stash and the
+// interaction mode. Upstream's paperclip menu and stash badge fold into it.
 export function ComposerAddActionsMenu(props: {
   interactionMode: ProviderInteractionMode;
   menuHandle: MenuHandle<ProviderInteractionMode>;
@@ -36,10 +40,16 @@ export function ComposerAddActionsMenu(props: {
   stashCount: number;
   onSelectMode: (mode: ProviderInteractionMode) => void;
   onSelectImage: () => void;
+  /** Present when a folder can be attached. */
+  onSelectFolder?: (() => void) | undefined;
+  /** Present when the environment can keep a key out of chat. */
+  onAddSecret?: (() => void) | undefined;
   onSelectSkill: () => void;
   onOpenStash: () => void;
 }) {
   const composerMenuProps = useComposerMenuProps();
+  const gt = useGT();
+  const m = useMessages();
   return (
     <Menu handle={props.menuHandle}>
       <MenuTrigger
@@ -49,7 +59,7 @@ export function ComposerAddActionsMenu(props: {
           <button
             type="button"
             className="inline-flex shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground/72 transition-[color,transform] duration-(--motion-duration-micro) hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring/60 active:scale-[0.97]"
-            aria-label="Add composer action"
+            aria-label={gt`Add composer action`}
             data-composer-add-actions-trigger="true"
           />
         }
@@ -68,7 +78,7 @@ export function ComposerAddActionsMenu(props: {
                   onClick={() => props.onSelectMode(mode)}
                 >
                   <OptionIcon className="size-4 shrink-0 fill-current" />
-                  <span className="font-medium text-foreground">{option.label}</span>
+                  <span className="font-medium text-foreground">{m(option.label)}</span>
                   {props.interactionMode === mode ? (
                     <CheckIcon className="ml-auto size-3 fill-current text-muted-foreground/72" />
                   ) : null}
@@ -79,18 +89,40 @@ export function ComposerAddActionsMenu(props: {
         {props.showInteractionModeActions ? <MenuSeparator /> : null}
         <MenuItem disabled={props.imageDisabled} onClick={props.onSelectImage}>
           <ImageUploadIcon className="size-4 shrink-0" />
-          <span className="font-medium text-foreground">Attach files</span>
+          <span className="font-medium text-foreground">
+            <T>Attach files</T>
+          </span>
         </MenuItem>
+        {props.onSelectFolder ? (
+          <MenuItem onClick={props.onSelectFolder}>
+            <FolderIcon className="size-4 shrink-0 fill-current" />
+            <span className="font-medium text-foreground">
+              <T>Attach folder</T>
+            </span>
+          </MenuItem>
+        ) : null}
+        {props.onAddSecret ? (
+          <MenuItem onClick={props.onAddSecret}>
+            <KeyIcon className="size-4 shrink-0 fill-current" />
+            <span className="font-medium text-foreground">
+              <T>Add secret</T>
+            </span>
+          </MenuItem>
+        ) : null}
         <MenuItem disabled={props.skillDisabled} onClick={props.onSelectSkill}>
           <SkillIcon className="size-3.5 shrink-0 fill-current" />
-          <span className="font-medium text-foreground">Skill</span>
+          <span className="font-medium text-foreground">
+            <T>Skill</T>
+          </span>
         </MenuItem>
         {props.stashCount > 0 ? (
           <>
             <MenuSeparator />
             <MenuItem onClick={props.onOpenStash}>
               <BookmarkIcon className="size-4 shrink-0 fill-current" />
-              <span className="font-medium text-foreground">Stashed prompts</span>
+              <span className="font-medium text-foreground">
+                <T>Stashed prompts</T>
+              </span>
               <span className="ml-auto rounded-full bg-muted px-1.5 text-3xs font-medium tabular-nums text-muted-foreground">
                 {props.stashCount}
               </span>

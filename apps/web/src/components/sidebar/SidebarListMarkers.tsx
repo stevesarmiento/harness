@@ -87,7 +87,7 @@ export function SidebarDragBoundary(props: {
     <SortableSidebarMarker
       marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
-      className="pointer-events-none relative mx-0.5 -mb-px h-0"
+      className={cn("pointer-events-none relative mx-0.5 -mb-px", props.visible ? "h-6" : "h-0")}
     >
       {props.visible ? (
         <div className="sidebar-drag-boundary-label absolute inset-x-2 top-1 flex h-4 items-center gap-2">
@@ -137,17 +137,17 @@ export function SidebarSectionHeader(props: {
       className={cn("relative mx-0.5 h-8", props.className)}
     >
       <CollapsibleSectionHeader
-        data-sidebar-row={`shelf:${shelf}`}
-        onClick={props.toggle.onToggle}
-        expanded={props.toggle.expanded}
+        data-sidebar-row={props.count > 0 ? `shelf:${shelf}` : undefined}
+        onClick={props.count > 0 ? props.toggle.onToggle : undefined}
+        expanded={props.count > 0 ? props.toggle.expanded : undefined}
         variant="sidebar"
         tone={
           props.isDropTarget ? "accent" : props.dragging ? "emphasized" : snoozed ? "info" : "muted"
         }
-        data-testid={`sidebar-${shelf}-shelf-toggle`}
+        data-testid={props.count > 0 ? `sidebar-${shelf}-shelf-toggle` : undefined}
       >
         {props.label}
-        {props.toggle.expanded ? null : ` (${props.count})`}
+        {props.count > 0 && !props.toggle.expanded ? ` (${props.count})` : null}
       </CollapsibleSectionHeader>
     </SortableSidebarMarker>
   );

@@ -1,26 +1,22 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
+import type * as SqlError from "effect/sql/SqlError";
 
 /**
  * `ADD COLUMN` on a database that already has the column is the only failure
  * this migration expects; anything else (locked db, disk full, corruption)
  * must fail the migration instead of being silently swallowed.
  */
-const ignoreDuplicateColumn = (error: SqlError) => {
+const ignoreDuplicateColumn = (error: SqlError.SqlError) => {
   const cause = error.reason.cause;
   const message = cause instanceof Error ? cause.message : String(cause);
   return message.includes("duplicate column name") ? Effect.void : Effect.fail(error);
 };
 
-/**
- * Persistent Forma-only thread state. Queue rows deliberately remain outside
- * the upstream thread projection so v0.0.31 clients never decode fork fields.
- *
- * Legacy PR #1 databases already have `projection_thread_turn_queue`; retain
- * those rows, add the Ask bit, canonicalize their model options, and restore
- * every legacy queue paused until the user explicitly resumes it.
- */
+// Fork: persistent Forma-only thread state, kept outside the upstream thread projection so
+// v0.0.31 clients never decode fork fields. Legacy PR #1 databases already have
+// `projection_thread_turn_queue`: their rows stay, gain the Ask bit and canonical model options,
+// and every legacy queue is restored paused until the user resumes it.
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 

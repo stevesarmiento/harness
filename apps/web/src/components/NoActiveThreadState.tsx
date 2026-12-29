@@ -1,5 +1,7 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useNavigate } from "@tanstack/react-router";
+import { T, useGT, useMessages } from "gt-react";
 import {
   IconChevronRight as ChevronRightIcon,
   IconMagnifyingglass as SearchIcon,
@@ -9,9 +11,8 @@ import { openCommandPalette } from "../commandPaletteBus";
 import { isElectron } from "../env";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useClientSettings } from "../hooks/useSettings";
-import { useProjects, useThreadShells } from "../state/entities";
+import { useProjects, useVisibleThreadShells } from "../state/entities";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { formatRelativeTimeLabel } from "../timestampFormat";
 import type { Project, SidebarThreadSummary } from "../types";
 import { useUiStateStore } from "../uiStateStore";
 import { cn } from "~/lib/utils";
@@ -54,8 +55,9 @@ function getThreadTimestamp(
 
 function resolveThreadProjectLabel(
   item: ReturnType<typeof getNoActiveThreadRecentThreadItems>[number],
+  fallback: string,
 ) {
-  return item.project?.title ?? item.thread.worktreePath ?? "Unknown project";
+  return item.project?.title ?? item.thread.worktreePath ?? fallback;
 }
 
 function resolveThreadWorkspacePath(
@@ -87,7 +89,10 @@ function ThreadListRow({
   item: ReturnType<typeof getNoActiveThreadRecentThreadItems>[number];
   onOpen: () => void;
 }) {
+  const gt = useGT();
+  const messages = useMessages();
   const workspacePath = resolveThreadWorkspacePath(item);
+  const projectLabel = resolveThreadProjectLabel(item, gt`Unknown project`);
 
   const handleRowKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) {
@@ -137,18 +142,16 @@ function ThreadListRow({
                         item.project ?? {
                           environmentId: item.thread.environmentId,
                           workspaceRoot: item.thread.worktreePath ?? "",
-                          title: resolveThreadProjectLabel(item),
+                          title: projectLabel,
                         }
                       }
                       className="size-3 shrink-0"
                     />
                   }
-                  label={resolveThreadProjectLabel(item)}
+                  label={projectLabel}
                 />
               </TooltipTrigger>
-              <TooltipPopup side="top">
-                {workspacePath ?? resolveThreadProjectLabel(item)}
-              </TooltipPopup>
+              <TooltipPopup side="top">{workspacePath ?? projectLabel}</TooltipPopup>
             </Tooltip>
             {item.thread.branch ? (
               <Tooltip>
@@ -168,7 +171,7 @@ function ThreadListRow({
               </Tooltip>
             ) : null}
             <span className="text-ui-xs shrink-0 text-muted-foreground/68">
-              {formatRelativeTimeLabel(getThreadTimestamp(item.thread))}
+              {formatRelativeTimeLabel(getThreadTimestamp(item.thread), messages)}
             </span>
           </div>
         </div>
@@ -190,6 +193,8 @@ function ProjectListRow({
   item: ReturnType<typeof getNoActiveThreadProjectItems>[number];
   onClick: () => void;
 }) {
+  const gt = useGT();
+  const messages = useMessages();
   return (
     <button
       type="button"
@@ -218,8 +223,8 @@ function ProjectListRow({
       <div className="flex shrink-0 items-center justify-between gap-3 md:justify-end">
         <span className="text-ui-xs text-muted-foreground/68">
           {item.latestThread
-            ? formatRelativeTimeLabel(getThreadTimestamp(item.latestThread))
-            : "No threads yet"}
+            ? formatRelativeTimeLabel(getThreadTimestamp(item.latestThread), messages)
+            : gt`No threads yet`}
         </span>
         <ChevronRightIcon className="size-3 shrink-0 fill-current text-muted-foreground/46" />
       </div>
@@ -228,9 +233,10 @@ function ProjectListRow({
 }
 
 export function NoActiveThreadState() {
+  const gt = useGT();
   const navigate = useNavigate();
   const projects = useProjects();
-  const threads = useThreadShells();
+  const threads = useVisibleThreadShells();
   const projectOrder = useUiStateStore((store) => store.projectOrder);
   const sidebarProjectSortOrder = useClientSettings((settings) => settings.sidebarProjectSortOrder);
   const sidebarThreadSortOrder = useClientSettings((settings) => settings.sidebarThreadSortOrder);
@@ -277,22 +283,22 @@ export function NoActiveThreadState() {
     variant === "no-projects"
       ? [
           {
-            title: "Add project",
-            description: "Browse for a repo and create your first thread.",
+            title: gt`Add project`,
+            description: gt`Browse for a repo and create your first thread.`,
             icon: <AddProjectIcon className="size-5 fill-current" />,
             testId: "no-active-thread-action-add-project",
             onClick: () => openCommandPalette({ open: "add-project" }),
           },
           {
-            title: "Search",
-            description: "Open commands, projects, and threads from one place.",
+            title: gt`Search`,
+            description: gt`Open commands, projects, and threads from one place.`,
             icon: <SearchIcon className="size-5 fill-current" />,
             testId: "no-active-thread-action-search",
             onClick: () => openCommandPalette(),
           },
           {
-            title: "Open settings",
-            description: "Adjust defaults, keybindings, and local app behavior.",
+            title: gt`Open settings`,
+            description: gt`Adjust defaults, keybindings, and local app behavior.`,
             icon: <SettingsHexIcon className="size-5 text-current" />,
             testId: "no-active-thread-action-settings",
             onClick: () => {
@@ -302,10 +308,12 @@ export function NoActiveThreadState() {
         ]
       : [
           {
-            title: singleProject ? `New thread in ${singleProject.title}` : "New thread in...",
+            title: singleProject
+              ? gt`New thread in ${{ project: singleProject.title }}`
+              : gt`New thread in...`,
             description: singleProject
-              ? "Create a fresh thread in this project."
-              : "Create a fresh thread in any project.",
+              ? gt`Create a fresh thread in this project.`
+              : gt`Create a fresh thread in any project.`,
             icon: <NewThreadIcon className="size-5 fill-current" />,
             testId: "no-active-thread-action-new-thread",
             onClick: () => {
@@ -317,15 +325,15 @@ export function NoActiveThreadState() {
             },
           },
           {
-            title: "Search",
-            description: "Jump straight to a project or thread.",
+            title: gt`Search`,
+            description: gt`Jump straight to a project or thread.`,
             icon: <SearchIcon className="size-5 fill-current" />,
             testId: "no-active-thread-action-search",
             onClick: () => openCommandPalette(),
           },
           {
-            title: "Add project",
-            description: "Bring in a project into the workspace.",
+            title: gt`Add project`,
+            description: gt`Bring in a project into the workspace.`,
             icon: <AddProjectIcon className="size-5 fill-current" />,
             testId: "no-active-thread-action-add-project",
             onClick: () => openCommandPalette({ open: "add-project" }),
@@ -345,11 +353,11 @@ export function NoActiveThreadState() {
           <DesktopSidebarReopenButton className="md:ml-0" />
           <WorkspaceHeaderTitle
             icon={<HouseIcon className="size-3.5 shrink-0 opacity-50" aria-hidden />}
-            aria-label="Open command palette"
+            aria-label={gt`Open command palette`}
             aria-haspopup="dialog"
             onClick={() => openCommandPalette()}
           >
-            Home
+            {gt({ context: "the home screen" })`Home`}
           </WorkspaceHeaderTitle>
         </div>
       </header>
@@ -374,7 +382,9 @@ export function NoActiveThreadState() {
 
             {variant === "recent-threads" ? (
               <section className="space-y-3">
-                <div className={SECTION_HEADING_CLASS_NAME}>Recent threads</div>
+                <div className={SECTION_HEADING_CLASS_NAME}>
+                  <T>Recent threads</T>
+                </div>
                 <div className={LIST_TABLE_SHELL_CLASS_NAME}>
                   <div
                     className={cn(
@@ -386,13 +396,13 @@ export function NoActiveThreadState() {
                       data-testid="no-active-thread-recent-threads-header-thread"
                       className={LIST_TABLE_HEADER_CELL_CLASS_NAME}
                     >
-                      Thread
+                      <T>Thread</T>
                     </div>
                     <div
                       data-testid="no-active-thread-recent-threads-header-actions"
                       className={`${LIST_TABLE_HEADER_CELL_CLASS_NAME} text-center`}
                     >
-                      Open
+                      {gt({ context: "column heading for the open-thread action" })`Open`}
                     </div>
                   </div>
                   <div className={LIST_TABLE_INNER_CLASS_NAME}>
@@ -409,14 +419,22 @@ export function NoActiveThreadState() {
 
             {variant === "projects-no-threads" ? (
               <section className="space-y-3">
-                <div className={SECTION_HEADING_CLASS_NAME}>Projects</div>
+                <div className={SECTION_HEADING_CLASS_NAME}>
+                  <T>Projects</T>
+                </div>
                 <div className={LIST_TABLE_SHELL_CLASS_NAME}>
                   <div
                     className={cn(LIST_TABLE_HEADER_ROW_CLASS_NAME, PROJECT_TABLE_GRID_CLASS_NAME)}
                   >
-                    <div className={LIST_TABLE_HEADER_CELL_CLASS_NAME}>Project</div>
-                    <div className={LIST_TABLE_HEADER_CELL_CLASS_NAME}>Path</div>
-                    <div className={`${LIST_TABLE_HEADER_CELL_CLASS_NAME} text-right`}>Recent</div>
+                    <div className={LIST_TABLE_HEADER_CELL_CLASS_NAME}>
+                      <T>Project</T>
+                    </div>
+                    <div className={LIST_TABLE_HEADER_CELL_CLASS_NAME}>
+                      <T>Path</T>
+                    </div>
+                    <div className={`${LIST_TABLE_HEADER_CELL_CLASS_NAME} text-right`}>
+                      <T>Recent</T>
+                    </div>
                   </div>
                   <div className={LIST_TABLE_INNER_CLASS_NAME}>
                     {projectItems.map((item, index) => (

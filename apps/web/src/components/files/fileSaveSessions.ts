@@ -1,16 +1,21 @@
-import {
-  AuthFilesystemWriteScope,
-  ProjectFileVersionConflictError,
-  type EnvironmentId,
-  type ProjectFileVersion,
-} from "@t3tools/contracts";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectWriteFileError } from "@t3tools/contracts/project";
 import {
   type AtomCommandResult,
+  isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as Schema from "effect/Schema";
-import { useEffect, useSyncExternalStore } from "react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { getMessages, msg } from "gt-react";
+import { useEffect } from "react";
+
+import { toastManager } from "~/components/ui/toast";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
@@ -18,8 +23,12 @@ import { environmentSession, readEnvironmentScope, sessionHasScope } from "~/sta
 
 import { FileSaveCoordinator } from "./fileSaveCoordinator";
 import {
+  clearProjectFileQueryData,
   confirmProjectFileQueryData,
-  getUnsavedProjectFileQueryData,
+  getProjectFileQueryAtom,
+  getUnsavedProjectFile,
+  hasUnsavedProjectFile,
+  updateUnsavedProjectFile,
 } from "./projectFilesQueryState";
 
 export interface FileSaveTarget {
@@ -30,45 +39,36 @@ export interface FileSaveTarget {
 
 export type FilePendingListener = (relativePath: string, pending: boolean) => void;
 
-/** Fork: a write result may carry the file's new version (older servers omit it). */
-type FileSaveResult = { readonly version?: ProjectFileVersion | undefined } | undefined;
-
-const isVersionConflict = Schema.is(ProjectFileVersionConflictError);
-
 export interface FileSaveSessionDeps {
   readonly debounceMs: number;
   readonly canPersist: (target: FileSaveTarget) => boolean;
   /** Calls `onWritable` each time the target environment regains write access. */
   readonly subscribeWritable: (target: FileSaveTarget, onWritable: () => void) => () => void;
-  /** Fork: `expectedVersion` is absent when unversioned or when the user chose to overwrite. */
   readonly persist: (
     target: FileSaveTarget,
     contents: string,
-    expectedVersion: ProjectFileVersion | undefined,
-  ) => Promise<AtomCommandResult<FileSaveResult, unknown>>;
-  readonly confirm: (
+  ) => Promise<AtomCommandResult<unknown, unknown>>;
+  readonly confirm: (target: FileSaveTarget, contents: string) => boolean;
+  /**
+   * Shows a failed write until the user or a timeout dismisses it, then calls `onDismissed`.
+   * Returns a function that dismisses it early.
+   */
+  readonly reportFailure: (
     target: FileSaveTarget,
-    contents: string,
-    version: ProjectFileVersion | undefined,
-  ) => boolean;
+    result: AtomCommandResult<unknown, unknown>,
+    onDismissed: () => void,
+  ) => () => void;
   readonly readUnsaved: (target: FileSaveTarget) => string | null;
 }
 
 interface FileSaveSession {
-  readonly coordinator: FileSaveCoordinator<FileSaveResult, unknown>;
+  readonly coordinator: FileSaveCoordinator;
   /** Lease count per listener; surfaces may share one listener. */
   readonly listeners: Map<FilePendingListener, number>;
   readonly unsubscribeWritable: () => void;
   leases: number;
   /** The last release flushed, and the session stays open until that settles. */
   flushingOnRelease: boolean;
-  /**
-   * Fork: versioned writes. Each write is checked against the last confirmed version, and a
-   * conflict pauses autosave until the user reloads or overwrites.
-   */
-  version: ProjectFileVersion | undefined;
-  forceNextWrite: boolean;
-  conflict: ProjectFileVersionConflictError | null;
 }
 
 /**
@@ -79,20 +79,10 @@ interface FileSaveSession {
  */
 export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   const sessions = new Map<string, FileSaveSession>();
-  const conflictListeners = new Set<() => void>();
-  const setConflict = (
-    session: FileSaveSession,
-    conflict: ProjectFileVersionConflictError | null,
-  ) => {
-    if (session.conflict === conflict) return;
-    session.conflict = conflict;
-    for (const listener of conflictListeners) listener();
-  };
+  /** Dismisses each file's visible failure; it outlives the session that reported it. */
+  const visibleFailures = new Map<string, () => void>();
 
-  const recover = (
-    target: FileSaveTarget,
-    coordinator: FileSaveCoordinator<FileSaveResult, unknown>,
-  ) => {
+  const recover = (target: FileSaveTarget, coordinator: FileSaveCoordinator) => {
     if (!deps.canPersist(target)) return;
     const unsaved = deps.readUnsaved(target);
     if (unsaved !== null) coordinator.change(unsaved);
@@ -100,7 +90,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
 
   const create = (key: string, target: FileSaveTarget): FileSaveSession => {
     const listeners = new Map<FilePendingListener, number>();
-    const coordinator = new FileSaveCoordinator<FileSaveResult, unknown>({
+    const coordinator: FileSaveCoordinator = new FileSaveCoordinator({
       debounceMs: deps.debounceMs,
       canPersist: () => deps.canPersist(target),
       // The last surface's listeners outlive it: a flush that settles after
@@ -108,20 +98,23 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       onPendingChange: (pending) => {
         for (const listener of listeners.keys()) listener(target.relativePath, pending);
       },
-      persist: (contents) =>
-        deps.persist(target, contents, session.forceNextWrite ? undefined : session.version),
-      onConfirmed: (contents, result) => {
-        session.forceNextWrite = false;
-        session.version = result?.version;
-        setConflict(session, null);
-        return deps.confirm(target, contents, session.version);
+      persist: (contents) => deps.persist(target, contents),
+      // A successful write means the file saves again, so an earlier failure is outdated.
+      onConfirmed: (contents) => {
+        const dismissFailure = visibleFailures.get(key);
+        visibleFailures.delete(key);
+        dismissFailure?.();
+        return deps.confirm(target, contents);
       },
+      // One visible error per file: a draft that keeps failing while the user types does not stack errors.
       onFailed: (result) => {
-        session.forceNextWrite = false;
-        const cause = squashAtomCommandFailure(result);
-        if (!isVersionConflict(cause)) return { pause: false };
-        setConflict(session, cause);
-        return { pause: true };
+        if (visibleFailures.has(key)) return;
+        // An open panel asks which text to keep. A closed one cannot, so that failure shows here.
+        if (session.leases > 0 && isChangedOnDisk(result)) return;
+        const dismiss = deps.reportFailure(target, result, () => {
+          if (visibleFailures.get(key) === dismiss) visibleFailures.delete(key);
+        });
+        visibleFailures.set(key, dismiss);
       },
       onSettled: () => {
         if (!session.flushingOnRelease) return;
@@ -129,7 +122,6 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
         if (session.leases === 0) {
           if (sessions.get(key) === session) sessions.delete(key);
           session.unsubscribeWritable();
-          setConflict(session, null);
         } else if (coordinator.unconfirmedContents !== null) {
           // A surface rejoined while the release flush failed; retry it once.
           recover(target, coordinator);
@@ -143,9 +135,6 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       unsubscribeWritable,
       leases: 0,
       flushingOnRelease: false,
-      version: undefined,
-      forceNextWrite: false,
-      conflict: null,
     };
     return session;
   };
@@ -186,34 +175,40 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       const session = sessions.get(fileSaveKey(target));
       if (session && session.leases > 0) session.coordinator.change(contents);
     },
-    /** Fork: the version the editor loaded; ignored while a conflict holds the old baseline. */
-    setLoadedVersion(target: FileSaveTarget, version: ProjectFileVersion | undefined): void {
+    /** Saves the file's unsaved draft at once, also when no surface holds the file open. */
+    save(target: FileSaveTarget, onPendingChange: FilePendingListener): void {
+      const release = acquire(target, onPendingChange);
       const session = sessions.get(fileSaveKey(target));
-      if (session && session.conflict === null) session.version = version;
+      if (session) {
+        recover(target, session.coordinator);
+        session.coordinator.flush();
+      }
+      release();
     },
-    conflictFor(target: FileSaveTarget): ProjectFileVersionConflictError | null {
-      return sessions.get(fileSaveKey(target))?.conflict ?? null;
+    /** Saves every open file's draft now instead of after the debounce. */
+    flushAll(): void {
+      for (const session of sessions.values()) session.coordinator.flush();
     },
-    subscribeConflicts(listener: () => void): () => void {
-      conflictListeners.add(listener);
-      return () => conflictListeners.delete(listener);
+    /** Whether a running save sends text that the person has changed since. */
+    isWritingOlderDraft(): boolean {
+      return [...sessions.values()].some((session) => session.coordinator.isWritingOlderDraft);
     },
-    /** Fork: drops the draft so the caller can re-read the file from disk. */
-    reload(target: FileSaveTarget): void {
-      const session = sessions.get(fileSaveKey(target));
-      if (!session) return;
-      session.forceNextWrite = false;
-      session.coordinator.reset();
-      setConflict(session, null);
-    },
-    /** Fork: writes the paused draft without a version check. */
-    overwrite(target: FileSaveTarget): void {
-      const session = sessions.get(fileSaveKey(target));
-      if (!session?.conflict) return;
-      session.forceNextWrite = true;
-      session.coordinator.resume();
+    /** Forgets the file's unsaved draft and its visible failure. */
+    discard(target: FileSaveTarget): void {
+      const key = fileSaveKey(target);
+      sessions.get(key)?.coordinator.discard();
+      visibleFailures.get(key)?.();
+      visibleFailures.delete(key);
     },
   };
+}
+
+const isProjectWriteFileError = Schema.is(ProjectWriteFileError);
+
+function isChangedOnDisk(result: AtomCommandResult<unknown, unknown>): boolean {
+  if (result._tag === "Success") return false;
+  const error = squashAtomCommandFailure(result);
+  return isProjectWriteFileError(error) && error.failure === "changed_on_disk";
 }
 
 function fileSaveKey({ environmentId, cwd, relativePath }: FileSaveTarget): string {
@@ -222,62 +217,124 @@ function fileSaveKey({ environmentId, cwd, relativePath }: FileSaveTarget): stri
 
 const fileSaveSessions = createFileSaveSessions({
   debounceMs: 500,
-  canPersist: ({ environmentId }) => readEnvironmentScope(environmentId, AuthFilesystemWriteScope),
-  subscribeWritable: ({ environmentId }, onWritable) => {
-    let writable = readEnvironmentScope(environmentId, AuthFilesystemWriteScope);
-    return appAtomRegistry.subscribe(
-      environmentSession.sessionStateAtom(environmentId),
-      (state) => {
-        const next = sessionHasScope(state, AuthFilesystemWriteScope);
-        if (next && !writable) onWritable();
-        writable = next;
-      },
-    );
+  canPersist: ({ environmentId, cwd, relativePath }) => {
+    if (!readEnvironmentScope(environmentId, AuthFilesystemWriteScope)) return false;
+    const unsaved = getUnsavedProjectFile(environmentId, cwd, relativePath);
+    return !unsaved?.changedOnDisk || unsaved.replaces === null;
   },
-  persist: ({ environmentId, cwd, relativePath }, contents, expectedVersion) =>
-    runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
+  subscribeWritable: ({ environmentId }, onWritable) => {
+    const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
+    // A dropped connection keeps the stale grant while waiting, and reconnecting
+    // resolves the same grant, so only a settled grant counts as regained access.
+    const settledWritable = (state: Parameters<typeof sessionHasScope>[0]) =>
+      !state.waiting && sessionHasScope(state, AuthFilesystemWriteScope);
+    let writable = settledWritable(appAtomRegistry.get(sessionStateAtom));
+    return appAtomRegistry.subscribe(sessionStateAtom, (state) => {
+      const next = settledWritable(state);
+      if (next && !writable) onWritable();
+      writable = next;
+    });
+  },
+  persist: async ({ environmentId, cwd, relativePath }, contents) => {
+    const unsaved = getUnsavedProjectFile(environmentId, cwd, relativePath);
+    // Without a draft there is nothing to save, and nothing that says what a save may replace.
+    if (unsaved === null) return AsyncResult.success(undefined);
+    const { replaces } = unsaved;
+    const result = await runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
       environmentId,
       input: {
         cwd,
         relativePath,
         contents,
-        ...(expectedVersion !== undefined ? { expectedVersion } : {}),
+        ...(replaces === null ? {} : { ifRevisions: replaces }),
       },
-    }),
-  confirm: ({ environmentId, cwd, relativePath }, contents, version) =>
-    confirmProjectFileQueryData(environmentId, cwd, relativePath, contents, version),
+    });
+    if (result._tag === "Success") return result;
+    if (replaces === null) {
+      // The person's decision covers one save, so the question is open again.
+      updateUnsavedProjectFile(environmentId, cwd, relativePath, { replaces: [] });
+    } else if (isChangedOnDisk(result)) {
+      updateUnsavedProjectFile(environmentId, cwd, relativePath, { changedOnDisk: true });
+      appAtomRegistry.refresh(getProjectFileQueryAtom(environmentId, cwd, relativePath));
+    } else if (isAtomCommandInterrupted(result) || isAtomCommandOutcomeUnknown(result)) {
+      // The save may have arrived without an answer, and must not look like somebody else's change.
+      updateUnsavedProjectFile(environmentId, cwd, relativePath, {
+        replaces: [...replaces, fileContentRevision(contents)],
+      });
+    }
+    return result;
+  },
+  confirm: ({ environmentId, cwd, relativePath }, contents) =>
+    confirmProjectFileQueryData(environmentId, cwd, relativePath, contents),
+  reportFailure: ({ relativePath }, result, onDismissed) => {
+    let closed = false;
+    let dismiss: (() => void) | undefined;
+    void getMessages().then((m) => {
+      if (closed) return;
+      const reason = isChangedOnDisk(result)
+        ? m(
+            msg`${{ path: relativePath }} changed on disk while you were editing. Open it again to choose which version to keep.`,
+          )
+        : result._tag === "Failure" && !isAtomCommandInterrupted(result)
+          ? thrownErrorMessage(squashAtomCommandFailure(result), m)
+          : null;
+      const toastId = toastManager.add({
+        type: "error",
+        title: m(msg("Could not save file")),
+        description: reason ?? m(msg("Please try again.")),
+        onRemove: onDismissed,
+      });
+      dismiss = () => toastManager.close(toastId);
+    });
+    return () => {
+      closed = true;
+      dismiss?.();
+    };
+  },
   readUnsaved: ({ environmentId, cwd, relativePath }) =>
-    getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? null,
+    getUnsavedProjectFile(environmentId, cwd, relativePath)?.data.contents ?? null,
 });
 
 /** Holds the file's save session while the surface is mounted; the last surface to leave flushes. */
 export function useFileSaveSession(
   { environmentId, cwd, relativePath }: FileSaveTarget,
   onPendingChange: FilePendingListener,
-  // Fork: the version the editor loaded. Absent when the environment server predates
-  // versioned project files; saves then degrade to unversioned writes.
-  version?: ProjectFileVersion,
-) {
+): void {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the lease is a mount-scoped external resource; React runs every unmount cleanup before mount setups, so a surface switch flushes before the next surface recovers.
   useEffect(
     () => fileSaveSessions.acquire({ environmentId, cwd, relativePath }, onPendingChange),
     [environmentId, cwd, relativePath, onPendingChange],
   );
-  // Declared after the lease so a new session learns its baseline before its first debounced write.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Fork: syncs the loaded file version into the external save session.
-  useEffect(() => {
-    fileSaveSessions.setLoadedVersion({ environmentId, cwd, relativePath }, version);
-  }, [environmentId, cwd, relativePath, version]);
-  const conflict = useSyncExternalStore(fileSaveSessions.subscribeConflicts, () =>
-    fileSaveSessions.conflictFor({ environmentId, cwd, relativePath }),
-  );
-  return {
-    conflict,
-    reloadFromDisk: () => fileSaveSessions.reload({ environmentId, cwd, relativePath }),
-    overwrite: () => fileSaveSessions.overwrite({ environmentId, cwd, relativePath }),
-  };
 }
 
 export function changeFileSaveSession(target: FileSaveTarget, contents: string): void {
   fileSaveSessions.change(target, contents);
+}
+
+/** The person decided that their text wins, whatever the file holds by now. The question stays until the answer. */
+export function saveOverChangedFile(
+  target: FileSaveTarget,
+  onPendingChange: FilePendingListener,
+): void {
+  updateUnsavedProjectFile(target.environmentId, target.cwd, target.relativePath, {
+    replaces: null,
+  });
+  fileSaveSessions.save(target, onPendingChange);
+}
+
+/** The person takes the text on disk, and their own is dropped. */
+export function dropFileDraft(target: FileSaveTarget): void {
+  fileSaveSessions.discard(target);
+  clearProjectFileQueryData(target.environmentId, target.cwd, target.relativePath);
+}
+
+// A reload drops every draft, so save now and ask while one is not saved. No question on desktop,
+// where a prevented unload keeps the window open without a word.
+if (typeof window !== "undefined") {
+  window.addEventListener?.("beforeunload", (event) => {
+    fileSaveSessions.flushAll();
+    if (window.desktopBridge !== undefined) return;
+    // An edit taken back counts as saved, but not while its own save can still reach the file.
+    if (hasUnsavedProjectFile() || fileSaveSessions.isWritingOlderDraft()) event.preventDefault();
+  });
 }

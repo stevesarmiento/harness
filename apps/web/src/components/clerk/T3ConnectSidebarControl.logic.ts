@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-untranslated-copy -- Forma-only account row; its labels stay English
 export type T3ConnectSidebarStatusTone = "error" | "muted" | "pending" | "success";
 
 /**

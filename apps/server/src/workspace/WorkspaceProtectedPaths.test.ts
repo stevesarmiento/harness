@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- the fixtures need the real home directory and path joins
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 

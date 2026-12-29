@@ -1,25 +1,21 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type {
-  EditorId,
-  EnvironmentId,
-  ProjectScript,
-  ResolvedKeybindingsConfig,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import { T, useGT } from "gt-react";
 import { FileDownIcon, FolderClosedIcon, GitForkIcon, HashIcon, Trash2Icon } from "lucide-react";
-import type { RefObject } from "react";
+import type { ComponentProps, RefObject } from "react";
 import { IconEllipsis as EllipsisIcon } from "symbols-react";
 
 import type { DraftId } from "~/composerDraftStore";
-import { useT3ProjectFileScripts } from "~/hooks/useT3ProjectFileScripts";
+import { useT3ProjectFileState } from "~/hooks/useT3ProjectFileScripts";
+import { shortcutLabelForCommand } from "~/keybindings";
 
 import GitActionsControl, { type GitActionsControlHandle } from "../GitActionsControl";
 import { HeaderIconActionButton } from "../HeaderIconActionButton";
 import { MessageCopyIcon, SidebarArchiveIcon } from "../icons/custom";
-import ProjectScriptsControl, {
-  type NewProjectScriptInput,
-  type ProjectScriptActionResult,
-} from "../ProjectScriptsControl";
+import ProjectScriptsControl, { type ProjectScriptActionResult } from "../ProjectScriptsControl";
 import {
   Menu,
   MenuGroup,
@@ -37,6 +33,8 @@ interface ChatHeaderActionsMenuProps {
   activeThreadId: ThreadId;
   draftId?: DraftId;
   activeProjectCwd: string | null;
+  /** Names the folder in the commit dialog; defaults to the git folder's own name. */
+  activeProjectName?: string | undefined;
   openInCwd: string | null;
   activeProjectScripts: ReadonlyArray<ProjectScript> | undefined;
   preferredScriptId: string | null;
@@ -47,11 +45,8 @@ interface ChatHeaderActionsMenuProps {
   workspaceRoot: string | null;
   showOpenIn: boolean;
   onRunProjectScript: (script: ProjectScript) => void;
-  onAddProjectScript: (input: NewProjectScriptInput) => Promise<ProjectScriptActionResult>;
-  onUpdateProjectScript: (
-    scriptId: string,
-    input: NewProjectScriptInput,
-  ) => Promise<ProjectScriptActionResult>;
+  onAddProjectScript: ComponentProps<typeof ProjectScriptsControl>["onAddScript"];
+  onUpdateProjectScript: ComponentProps<typeof ProjectScriptsControl>["onUpdateScript"];
   onDeleteProjectScript: (scriptId: string) => Promise<ProjectScriptActionResult>;
   onExportThread?: (() => void) | undefined;
   onCopyThreadAsMarkdown?: (() => void) | undefined;
@@ -86,6 +81,7 @@ export function ChatHeaderActionsMenu({
   activeThreadId,
   draftId,
   activeProjectCwd,
+  activeProjectName,
   openInCwd,
   activeProjectScripts,
   preferredScriptId,
@@ -108,7 +104,8 @@ export function ChatHeaderActionsMenu({
   onDeleteThread,
 }: ChatHeaderActionsMenuProps) {
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
-  const fileScripts = useT3ProjectFileScripts(
+  const gt = useGT();
+  const t3File = useT3ProjectFileState(
     activeThreadEnvironmentId,
     activeProjectScripts ? activeProjectCwd : null,
   );
@@ -138,26 +135,28 @@ export function ChatHeaderActionsMenu({
   return (
     <Menu
       onOpenChange={(open) => {
-        // Refresh working-tree status when the actions menu opens so the git
-        // commit/push/PR items reflect current changes instead of a stale
-        // snapshot (the item disables itself when status shows no changes).
-        if (open) gitActionsRef?.current?.refreshStatus();
+        // The git items and the t3.json imports read snapshots; refresh both on open.
+        if (!open) return;
+        gitActionsRef?.current?.refreshStatus();
+        t3File.refresh();
       }}
     >
       <MenuTrigger
-        render={<HeaderIconActionButton aria-label="More actions" title="More actions" />}
+        render={<HeaderIconActionButton aria-label={gt`More actions`} title={gt`More actions`} />}
       >
         <EllipsisIcon className="size-3 rotate-90" aria-hidden />
       </MenuTrigger>
       <MenuPopup align="end" className="min-w-56 max-w-[calc(100vw-1rem)]" keepMounted>
         {hasWorkspaceActions ? (
           <MenuGroup>
-            <MenuGroupLabel>Workspace</MenuGroupLabel>
+            <MenuGroupLabel>
+              <T>Workspace</T>
+            </MenuGroupLabel>
             {hasProjectActions ? (
               <ProjectScriptsControl
                 renderMode="menu-items"
                 scripts={activeProjectScripts}
-                fileScripts={fileScripts}
+                fileScripts={t3File.scripts}
                 environmentId={activeThreadEnvironmentId}
                 preferredScriptId={preferredScriptId}
                 onRunScript={onRunProjectScript}
@@ -170,7 +169,10 @@ export function ChatHeaderActionsMenu({
             {hasOpenInActions ? (
               <OpenInMenuItems
                 environmentId={activeThreadEnvironmentId}
-                keybindings={keybindings}
+                openFavoriteEditorShortcutLabel={shortcutLabelForCommand(
+                  keybindings,
+                  "editor.openFavorite",
+                )}
                 availableEditors={availableEditors}
                 openInCwd={openInCwd}
               />
@@ -181,6 +183,7 @@ export function ChatHeaderActionsMenu({
                 ref={gitActionsRef}
                 renderMode="menu-items"
                 gitCwd={gitCwd}
+                name={activeProjectName ?? gitCwd.split(/[\\/]/).findLast(Boolean) ?? ""}
                 activeThreadRef={activeThreadRef}
                 keybindings={keybindings}
                 {...(draftId ? { draftId } : {})}
@@ -192,41 +195,43 @@ export function ChatHeaderActionsMenu({
         {hasWorkspaceActions && hasThreadActions ? <MenuSeparator /> : null}
         {hasThreadActions ? (
           <MenuGroup>
-            <MenuGroupLabel>Thread</MenuGroupLabel>
+            <MenuGroupLabel>
+              <T>Thread</T>
+            </MenuGroupLabel>
             {routeKind === "server" && onExportThread ? (
               <MenuItem onClick={onExportThread}>
                 <FileDownIcon />
-                Export as Markdown
+                <T>Export as Markdown</T>
               </MenuItem>
             ) : null}
             {routeKind === "server" && onCopyThreadAsMarkdown ? (
               <MenuItem onClick={onCopyThreadAsMarkdown}>
                 <MessageCopyIcon />
-                Copy thread as Markdown
+                <T>Copy thread as Markdown</T>
               </MenuItem>
             ) : null}
             {workspaceRoot && onCopyWorkspacePath ? (
               <MenuItem onClick={onCopyWorkspacePath}>
                 <FolderClosedIcon />
-                Copy workspace path
+                <T>Copy workspace path</T>
               </MenuItem>
             ) : null}
             {routeKind === "server" && onCopyThreadId ? (
               <MenuItem onClick={onCopyThreadId}>
                 <HashIcon />
-                Copy thread ID
+                <T>Copy thread ID</T>
               </MenuItem>
             ) : null}
             {routeKind === "server" && onForkThread ? (
               <MenuItem onClick={onForkThread}>
                 <GitForkIcon />
-                Fork thread
+                <T>Fork thread</T>
               </MenuItem>
             ) : null}
             {routeKind === "server" && onArchiveThread ? (
               <MenuItem onClick={onArchiveThread}>
                 <SidebarArchiveIcon />
-                Archive
+                <T>Archive</T>
               </MenuItem>
             ) : null}
             {routeKind === "server" && onDeleteThread ? (
@@ -234,7 +239,7 @@ export function ChatHeaderActionsMenu({
                 <MenuSeparator />
                 <MenuItem variant="destructive" onClick={onDeleteThread}>
                   <Trash2Icon />
-                  Delete
+                  <T>Delete</T>
                 </MenuItem>
               </>
             ) : null}

@@ -3,7 +3,13 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { hasPendingMigrations, runMigrations } from "./Migrations.ts";
+import {
+  BUILD_MIGRATION_HEAD,
+  checkMigrationHistory,
+  checkMigrations,
+  migrationManifest,
+  runMigrations,
+} from "./Migrations.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 const backfillLayer = it.layer(NodeSqliteClient.layer({ filename: ":memory:" }));
@@ -66,7 +72,7 @@ backfillLayer("Migrations backfill", (it) => {
 
 v2UpgradeLayer("Migrations backfill V2 upgrade", (it) => {
   it.effect(
-    "applies upstream 041-096, including OrchestrationV2, on a Forma 040 + 9xx ledger",
+    "applies upstream 041-190, including OrchestrationV2, on a Forma 040 + 9xx ledger",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -76,14 +82,15 @@ v2UpgradeLayer("Migrations backfill V2 upgrade", (it) => {
         yield* runMigrations({ toMigrationInclusive: 40 });
         yield* recordForkBlock;
 
-        // The 9xx high-water mark must not hide the pending upstream ids.
-        assert.isTrue(yield* hasPendingMigrations());
+        // The 9xx high-water mark must not hide the pending upstream ids: startup migrates
+        // only while `latest` is below the build head.
+        assert.strictEqual((yield* checkMigrations()).latest, 40);
         const executed = yield* runMigrations();
         assert.deepStrictEqual(
           executed.map(([id]) => id),
-          Array.from({ length: 56 }, (_, index) => index + 41),
+          Array.from({ length: 150 }, (_, index) => index + 41),
         );
-        assert.isFalse(yield* hasPendingMigrations());
+        assert.strictEqual((yield* checkMigrations()).latest, BUILD_MIGRATION_HEAD);
 
         const tables = yield* sql<{ readonly name: string }>`
           SELECT name FROM sqlite_master
@@ -96,21 +103,31 @@ v2UpgradeLayer("Migrations backfill V2 upgrade", (it) => {
 });
 
 postV2UpgradeLayer("Migrations backfill after V2", (it) => {
-  it.effect("applies upstream 060-096 on a Forma ledger already through 059", () =>
+  it.effect("applies upstream 097-190 on a Forma ledger already through 096", () =>
     Effect.gen(function* () {
-      // The live Forma ledger after the first V2 sync: upstream 1-59 plus the
-      // fork block. The V2 id check must not treat 060-096 as skipped.
-      yield* runMigrations({ toMigrationInclusive: 59 });
+      // The live Forma ledger before the 0.0.31 sync: upstream 1-96 plus the
+      // fork block. The V2 id check must not treat 097-190 as skipped.
+      yield* runMigrations({ toMigrationInclusive: 96 });
       yield* recordForkBlock;
 
       const executed = yield* runMigrations();
       assert.deepStrictEqual(
         executed.map(([id]) => id),
-        Array.from({ length: 37 }, (_, index) => index + 60),
+        Array.from({ length: 94 }, (_, index) => index + 97),
       );
       assert.deepStrictEqual(yield* runMigrations(), []);
     }),
   );
+
+  it("reports the last id before the first unrecorded one as latest", () => {
+    const ledger = (through: number) =>
+      migrationManifest
+        .filter(([id]) => id <= through || id >= 935)
+        .map(([id, name]) => ({ id, name }));
+    assert.strictEqual(checkMigrationHistory(ledger(96)).latest, 96);
+    assert.strictEqual(checkMigrationHistory(ledger(190)).latest, BUILD_MIGRATION_HEAD);
+    assert.strictEqual(checkMigrationHistory([]).latest, 0);
+  });
 });
 
 clashLayer("Migrations backfill V2 clash", (it) => {

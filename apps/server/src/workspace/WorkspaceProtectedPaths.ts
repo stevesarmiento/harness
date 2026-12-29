@@ -1,17 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off
-/**
- * WorkspaceProtectedPaths - shared guard for the Forma "Protected paths"
- * safety setting.
- *
- * Builds a small helper bundle that workspace services use to hide and block
- * OS-sensitive locations (e.g. `~/Documents`, `~/Library/Mail`) from browse,
- * search, and file mutation paths. The setting is read live from
- * `ServerSettingsService` on every check so toggling it in Settings → Safety
- * takes effect immediately. When the settings service is unavailable (tests,
- * partial layer compositions) the guard fails safe: protection stays enabled.
- *
- * @module WorkspaceProtectedPaths
- */
+// Fork: the guard behind Settings > Safety "Protected paths". Workspace services use it to hide and
+// block OS-sensitive locations (`~/Documents`, `~/Library/Mail`). The setting is read on every
+// check, so a toggle applies at once; without the settings service the guard stays enabled.
 import * as NodeOS from "node:os";
 
 import * as Effect from "effect/Effect";

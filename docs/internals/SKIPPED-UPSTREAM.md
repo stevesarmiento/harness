@@ -19,9 +19,16 @@ panel.
 **Resolution policy:** delete the theme-library web files, keep the fork side of
 `hooks/useTheme.ts`, `index.html`, and `index.css`, and strip
 theme-editor/keybinding/command-palette references. Gate:
-`git grep -nE "themePalette\b|vscodeThemeImport|useCustomThemes|ThemeEditor|ThemeLibrary" -- apps/web/src`
+`git grep -nE "themePalette([^s]|$)|vscodeThemeImport|useCustomThemes|ThemeEditor|ThemeLibrary|themeCss|openVsxThemes|useDefaultTheme|useEnvironmentTheme|themeBackground" -- apps/web/src`
 must return nothing (imports of the kept shared `@t3tools/shared/themePalettes`
 data plane, e.g. the standard palette for agent HTML renders, are allowed).
+`git grep -E` has no `\b`, so the pattern spells the word boundary out.
+
+Upstream's highlighting code (`lib/diffRendering.ts`, `DiffWorkerPoolProvider`,
+`composerCodeBlockHighlight`, thread find) reads a theme-supplied syntax
+palette from `themePalette.ts`. Forma points those imports at
+`apps/web/src/formaSyntaxTheme.ts`, which never supplies one, so upstream's
+call sites stay untouched and fall back to the default code themes.
 
 Since the V2 sync the theme library also lives outside the web app
 (`packages/shared/src/themePalettes.ts`, server `environmentTheme.ts` and
@@ -29,8 +36,12 @@ Since the V2 sync the theme library also lives outside the web app
 **kept**: the server needs it and released mobile clients consume it. Only
 the web UI is excised, which is why the gate is scoped to `apps/web/src`.
 Later theme-library web additions are excised the same way (`openVsxThemes`,
-`useEnvironmentTheme`, `useDefaultTheme`, `ThemeSearchSection`, the
-`ThemeEditorHost` mount in `__root.tsx`). Upstream's `index.html` boot script
+`useEnvironmentTheme`, `useDefaultTheme`, `ThemeSearchSection`, `themeBackground`,
+the `ThemeEditorHost` mount in `__root.tsx`, the theme sheet copy into thread
+popouts). Two upstream features lived inside the excised default-theme module
+and were moved out rather than dropped: agent-set sidebar row layouts
+(`startAgentSidebarRowLayoutAdoption` in `appInit.tsx`) and
+`localSidebarRowLayoutSetAt` (`settings/SidebarRowLayoutRow.tsx`). Upstream's `index.html` boot script
 for `data-theme-id` stays out; Forma's `themeBootstrap.ts` is the first import
 of upstream's single `/src/bootstrap.ts` entry (a second module entry breaks
 the bundled-dev React refresh preamble).
@@ -51,6 +62,18 @@ in step. Upstream removed the `legacySidebarEnabled` setting in #33131 and so
 did the fork; the "boring sidebar" is gated by `boringSidebarEnabled` alone and
 renders inside Forma's list from `AppSidebarLayout.tsx`. "Export as Markdown"
 and "Fork thread" live in `Sidebar.tsx`'s thread menu.
+
+Upstream sidebar behaviour is ported into Forma's sidebar, not skipped. Where
+its look differs, Forma's wins:
+
+- Thread rows default to Forma's one-line layout (`sidebar/sidebarRowLayout.ts`
+  shadows upstream's default); upstream's row-layout setting still customises it.
+- Upstream's footer utility icon row and scope chip are not drawn. Issues,
+  Wrapped and the MCP-failure and unopened dots sit in Forma's account menu;
+  the project scope is cleared from Forma's label row.
+- Regenerating titles render dimmed and still, never with a shimmer.
+- Thread-group outlines draw in the scoped flat list and in boring folders, not
+  in Forma's grouped all-projects view.
 
 ## Upstream design overhaul (#24865, #25778) — behaviour only, Forma styling everywhere
 
@@ -73,8 +96,10 @@ before the 2026-10-27 merge.
 
 Forma features that survive upstream rewrites and must be re-applied: right-panel
 tabs in the header breadcrumb (`RightPanelTabStrip`), the `PixelGridLoader`
-working row with no pulse, project-local agents, file entry mutations and
-versioned saves, Markdown export and fork actions.
+working row with no pulse, project-local agents, file entry mutations,
+Markdown export and fork actions. New upstream composer controls go into
+Forma's add-actions menu (attach files, attach folder, add secret, stashed
+prompts) or its footer, never into a second toolbar.
 
 ## Theme-library follow-ups (v0.0.33) — same policy as #5226
 
@@ -92,10 +117,13 @@ diff palette now lives there as a `/* Fork: ... */` block instead of
 
 ## Mobile workspace exclusion (standing fork policy)
 
-`apps/mobile` is excluded from the pnpm workspace (`!apps/mobile`). Since the
-V2 sync, `pnpm-workspace.yaml` keeps upstream's `patchedDependencies` list
-verbatim and sets `allowUnusedPatches: true` so the React Native patches with
-no installed target don't fail installs. Don't hand-prune that list anymore.
+`apps/mobile` and `apps/mobile-nitro` are excluded from the pnpm workspace.
+`pnpm-workspace.yaml` keeps upstream's `patchedDependencies` list verbatim and
+sets `allowUnusedPatches: true` so the React Native patches with no installed
+target don't fail installs. Don't hand-prune that list. Knip cannot load the
+mobile workspaces, so `knip:check` reports every `packages/*` export that only
+mobile uses; read its output for `apps/web`, `apps/server` and `apps/desktop`
+entries only.
 
 ## Orchestration V2 sync (#2829, synced 2026-10-05)
 
@@ -110,21 +138,24 @@ with `apps/server/src/orchestration-v2/`. The fork adopted V2 wholesale.
   fork replace them), checkpoint diff blobs, and Forma thread-attention
   notifications (`desktopNotifyOn*`; upstream `notificationMode` replaces them).
 - **Kept fork features**: protected paths (Settings → Safety), workspace entry
-  create/rename/delete and versioned file writes, local agent inventory,
-  app icons, thread cleanup, Markdown export and fork actions (rebuilt on V2
-  in `useThreadActions`).
+  create/rename/delete, local agent inventory, app icons, thread cleanup,
+  Markdown export and fork actions (rebuilt on V2 in `useThreadActions`).
+  Forma's versioned file writes were dropped on 2026-12-29: upstream's own
+  `ifRevisions` / `changed_on_disk` flow replaces them.
 - **Migration ledger**: fork migrations 935–941 stay registered (live databases
-  recorded them) even where their tables are now unused. `backfillSkippedMigrations`
-  runs after upstream's `reconcileV2PreviewMigration` so upstream 041+ apply on
-  Forma ledgers whose high-water mark is 941. Upstream logs legacy fork ids
-  26–31 as "divergent" on old databases; 938/941 already reconcile those, so
-  the warning is expected.
-- **Migration id check** (#15925): upstream's `assertV2MigrationsCanRun` treats
-  an unrecorded V2 id below the high-water mark as a clash. A Forma ledger's
-  high-water mark is always 941, so the fork only fails on an id recorded under
-  another name; unrecorded ids are left to `backfillSkippedMigrations`.
-  Upstream 063 drops V1 projections, so 938 skips its 029 index replay once
-  they are gone (fresh databases run 938 after 063).
+  recorded them) even where their tables are now unused, so a Forma ledger's
+  highest id is always 941 and upstream ids below it are routinely unrecorded.
+  `checkMigrationHistory` in `persistence/Migrations.ts` therefore fails only
+  on an id recorded under another name, and reports `latest` as the last
+  manifest id before the first unrecorded one. Every upstream
+  `latest < BUILD_MIGRATION_HEAD` comparison (startup, the owner lock, the
+  desktop "Finishing update" splash, cloud preflight) then sees pending
+  upstream migrations without a per-caller patch, and the run loop applies
+  each unrecorded id in its own transaction. Never migrate `~/.t3` with this
+  fork: it may carry the fork names under ids 35–40. Upstream logs legacy fork
+  ids 26–31 as "divergent" on old databases; 938/941 already reconcile those,
+  so the warning is expected. Upstream 063 drops V1 projections, so 938 skips
+  its 029 index replay once they are gone (fresh databases run 938 after 063).
 - **Data**: V2 copies `~/.forma/userdata/state.sqlite` once into
   `statev2.sqlite` and imports threads lazily; `state.sqlite` is left untouched.
 - **Desktop identity**: Forma keeps its own Chromium profiles (`forma-v2`,
@@ -161,11 +192,13 @@ untouched; an agent's theme write simply has no web consumer in Forma.
 
 ## Anonymous usage telemetry (#16564, synced 2026-10-07)
 
-Upstream defaults `T3CODE_TELEMETRY_ENABLED` to on and reports to T3's
-ingest endpoint; #16564 added an onboarding note and a Settings privacy-policy
-row about it. Forma defaults telemetry **off** (`AnalyticsService.ts`, `// Fork:`)
-and drops the onboarding note, the privacy row, its settings-search entry and
-`legalLinks.ts`; the single-page first run that replaced the wizard (#33209)
+Upstream reports usage to T3's ingest endpoint by default; #16564 added an
+onboarding note and a Settings privacy-policy row about it. Forma defaults
+telemetry **off**: `DEFAULT_TELEMETRY_TIER` in `packages/contracts/src/settings.ts`
+is `"off"`, which upstream's tier resolver (`resolveTelemetryStatus`) feeds to
+analytics and relay tracing alike. Upstream's tier control stays in Settings so
+a user can opt in. Forma drops the onboarding note, the privacy row, its
+settings-search entry and `legalLinks.ts`; the single-page first run that replaced the wizard (#33209)
 drops its `TelemetryNotice` the same way (`onboarding/WelcomePage.tsx`). Relay (T3 Connect) client tracing follows the same opt-in
 (`isRelayTracingEnabled` in `packages/shared/src/otelEnvironment.ts`). Setting
 `T3CODE_TELEMETRY_ENABLED=true` opts in to both.
@@ -182,3 +215,17 @@ Upstream renamed its product stage to Beta. Forma keeps "Forma (Alpha)"
 `resolveWebAppStageLabel`, which `vite.config.ts` stamps into `index.html`):
 renaming the app renames the installed bundle. The contracts stage union
 includes Beta; that is harmless.
+
+## Contracts barrel removal (#64051, synced 2026-12-29)
+
+Upstream deleted `packages/contracts/src/index.ts`; every import names its
+module (`@t3tools/contracts/settings`). Fork-only contract modules need their
+own entry in `packages/contracts/package.json` `exports` (`./localAgents`).
+
+## Identity checks added upstream (synced 2026-12-29)
+
+New upstream code that keys on the product stage or data dir needs Forma's
+values or it silently skips Forma: `DesktopClerk.ts` decodes the `Alpha` stage
+for the channel-switch prompt, `scripts/dev-runner.ts` refuses the live
+`~/.forma` as well as `~/.t3`, and `.github/scripts/release-version.cjs` names
+prereleases "Forma <channel> <version>".

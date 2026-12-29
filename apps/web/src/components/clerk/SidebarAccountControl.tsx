@@ -1,11 +1,20 @@
+import { useAtomValue } from "@effect/atom-react";
 import { UserButton, useUser } from "@clerk/react";
 import { useNavigate } from "@tanstack/react-router";
-import { CloudIcon, LogInIcon, SmartphoneIcon, UserRoundIcon } from "lucide-react";
+import { T, msg, useGT, useMessages } from "gt-react";
+import { CloudIcon, GiftIcon, LogInIcon, SmartphoneIcon, UserRoundIcon } from "lucide-react";
 import { useRef, type ComponentType } from "react";
 
 import { hasCloudPublicConfig, resolveCloudPublicConfigState } from "../../cloud/publicConfig";
 import { useCloudLinkController } from "../../cloud/useCloudLinkController";
-import { usePrimaryEnvironment, usePrimaryEnvironmentId } from "../../state/environments";
+import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+import {
+  useIssuesSupported,
+  usePrimaryEnvironmentId,
+  usePullRequestsSupported,
+} from "../../state/environments";
+import { hasMcpFailuresAtom } from "../../state/presentation";
+import { useWrappedUnopened } from "../../state/wrappedNotice";
 import { cn } from "../../lib/utils";
 import {
   IconArrowTriangleheadPull as PullRequestIcon,
@@ -34,7 +43,10 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "../ui/menu";
-import { SidebarMenuButton, useSidebar } from "../ui/sidebar";
+import { readIssueListPreferences } from "../issue/issueListPreferences";
+import { IssueGlyph } from "../issue/issuePresentation";
+import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
+import { SidebarMenuButton, useSidebarMobile } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { MobileClientsUserProfilePage } from "./MobileClientsUserProfilePage";
 import {
@@ -46,10 +58,10 @@ import { useT3ConnectAuthPrompt } from "./useT3ConnectAuthPrompt";
 import { useT3ConnectClerkAvailability } from "./useT3ConnectClerkAvailability";
 
 const THEME_MODE_LABELS: Record<ThemeMode, string> = {
-  system: "System",
-  light: "Light",
-  dark: "Dark",
-  highContrast: "High Contrast",
+  system: msg("System"),
+  light: msg("Light"),
+  dark: msg("Dark"),
+  highContrast: msg("High Contrast"),
 };
 
 const THEME_MODE_ICONS = {
@@ -93,15 +105,16 @@ interface SidebarConnectStatus {
  * out) a sign-in action.
  */
 export function SidebarAccountControl({ variant }: { readonly variant: SidebarAccountVariant }) {
+  const gt = useGT();
   const configState = resolveCloudPublicConfigState();
   if (!configState.configured) {
     const diagnostic = import.meta.env.DEV
-      ? `Missing ${configState.missingKeys.join(", ")}`
-      : "See build diagnostics";
+      ? gt`Missing ${{ keys: configState.missingKeys.join(", ") }}`
+      : gt`See build diagnostics`;
     return (
       <SidebarAccountRow
         account={null}
-        connect={{ disabled: true, hint: diagnostic, label: "Unavailable", tone: "muted" }}
+        connect={{ disabled: true, hint: diagnostic, label: gt`Unavailable`, tone: "muted" }}
         onSignIn={null}
         variant={variant}
       />
@@ -116,7 +129,7 @@ export function SidebarAccountControl({ variant }: { readonly variant: SidebarAc
         connect={{
           disabled: true,
           hint: CLERK_UNAVAILABLE_HINT,
-          label: "Unavailable",
+          label: gt`Unavailable`,
           tone: "muted",
         }}
         onSignIn={null}
@@ -128,6 +141,7 @@ export function SidebarAccountControl({ variant }: { readonly variant: SidebarAc
 }
 
 function ConfiguredSidebarAccountControl({ variant }: { readonly variant: SidebarAccountVariant }) {
+  const gt = useGT();
   const availability = useT3ConnectClerkAvailability();
   const { user } = useUser();
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
@@ -146,7 +160,7 @@ function ConfiguredSidebarAccountControl({ variant }: { readonly variant: Sideba
   const email = user?.primaryEmailAddress?.emailAddress ?? null;
   const account: SidebarAccountInfo | null =
     availability === "signed-in"
-      ? { email, name: user?.fullName ?? user?.username ?? email ?? "Account" }
+      ? { email, name: user?.fullName ?? user?.username ?? email ?? gt`Account` }
       : null;
 
   return (
@@ -178,15 +192,16 @@ function SidebarAccountStatusDot({ tone }: { readonly tone: T3ConnectSidebarStat
 
 function SidebarThemeSubmenu() {
   const { themeSettings, setThemeMode } = useTheme();
+  const m = useMessages();
   const ActiveThemeIcon = THEME_MODE_ICONS[themeSettings.mode];
 
   return (
     <MenuSub>
       <MenuSubTrigger data-testid="sidebar-theme-submenu-trigger">
         <ActiveThemeIcon className="size-3.5 shrink-0 fill-current opacity-60" />
-        Theme
+        <T>Theme</T>
         <span className="ms-auto truncate text-muted-foreground text-xs">
-          {THEME_MODE_LABELS[themeSettings.mode]}
+          {m(THEME_MODE_LABELS[themeSettings.mode])}
         </span>
       </MenuSubTrigger>
       <MenuSubPopup className="w-44">
@@ -204,7 +219,7 @@ function SidebarThemeSubmenu() {
               <MenuRadioItem key={mode} value={mode} closeOnClick>
                 <span className="flex items-center gap-2">
                   <Icon className="size-3.5 shrink-0 fill-current opacity-60" />
-                  {THEME_MODE_LABELS[mode]}
+                  {m(THEME_MODE_LABELS[mode])}
                 </span>
               </MenuRadioItem>
             );
@@ -227,28 +242,38 @@ function SidebarAccountRow({
   readonly variant: SidebarAccountVariant;
 }) {
   const navigate = useNavigate();
-  const { isMobile, setOpenMobile } = useSidebar();
-  const primaryEnvironment = usePrimaryEnvironment();
-  const pullRequestsSupported =
-    primaryEnvironment?.serverConfig?.environment.capabilities.pullRequests === true;
-  const handlePullRequestsClick = () => {
+  const gt = useGT();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const pullRequestsSupported = usePullRequestsSupported();
+  const issuesSupported = useIssuesSupported();
+  const [hiddenEntries] = useHiddenNavigationEntries();
+  const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
+  const isWrappedUnopened = useWrappedUnopened();
+  const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
     }
-    void navigate({ to: "/pull-requests", search: { involvement: "all", state: "open" } });
+  };
+  const handlePullRequestsClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/pull-requests", search: readPullRequestListPreferences() });
+  };
+  const handleIssuesClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/issues", search: readIssueListPreferences() });
   };
   const handleUsageClick = () => {
-    if (isMobile) {
-      setOpenMobile(false);
-    }
+    closeMobileSidebar();
     void navigate({ to: "/usage" });
+  };
+  const handleWrappedClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/wrapped" });
   };
   const profileRef = useRef<HTMLDivElement>(null);
 
   const navigateTo = (to: "/settings" | "/settings/connections") => {
-    if (isMobile) {
-      setOpenMobile(false);
-    }
+    closeMobileSidebar();
     void navigate({ to });
   };
 
@@ -262,7 +287,7 @@ function SidebarAccountRow({
     }
   };
 
-  const statusTitle = connect.hint ?? `T3 Connect: ${connect.label}`;
+  const statusTitle = connect.hint ?? gt`T3 Connect: ${{ status: connect.label }}`;
 
   return (
     <div className="flex items-center justify-between gap-1" data-testid="sidebar-account-row">
@@ -271,7 +296,7 @@ function SidebarAccountRow({
           <TooltipTrigger
             render={
               <div
-                className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg p-1 hover:bg-sidebar-row-hover"
+                className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg p-1 [-webkit-app-region:no-drag] hover:bg-sidebar-row-hover"
                 data-testid="sidebar-account-profile"
                 onClick={forwardToClerkTrigger}
                 ref={profileRef}
@@ -288,7 +313,7 @@ function SidebarAccountRow({
                 }}
               >
                 <UserButton.UserProfilePage
-                  label="Mobile clients"
+                  label={gt`Mobile clients`}
                   labelIcon={<SmartphoneIcon className="size-4" />}
                   url="mobile-clients"
                 >
@@ -335,7 +360,7 @@ function SidebarAccountRow({
               <SidebarAccountStatusDot tone={connect.tone} />
             </span>
             <span className="min-w-0 truncate text-muted-foreground text-xs">
-              {onSignIn ? "Sign in" : "Not signed in"}
+              {onSignIn ? gt`Sign in` : gt`Not signed in`}
             </span>
           </TooltipTrigger>
           <TooltipPopup side="top">{statusTitle}</TooltipPopup>
@@ -345,7 +370,7 @@ function SidebarAccountRow({
         <MenuTrigger
           render={
             <SidebarMenuButton
-              aria-label="Connect and settings"
+              aria-label={gt`Connect and settings`}
               className={cn("shrink-0", variant === "v1" ? "size-7" : "size-8")}
               data-testid="sidebar-connect-settings-trigger"
               size="icon"
@@ -355,6 +380,16 @@ function SidebarAccountRow({
           }
         >
           <EllipsisIcon className="size-3 rotate-90 fill-current" />
+          {/* The menu hides the entries upstream marks in its footer row, so the dot moves here. */}
+          {hasMcpFailures || isWrappedUnopened ? (
+            <span
+              aria-hidden="true"
+              className={cn(
+                "absolute top-1 right-1 size-2 rounded-full ring-2 ring-sidebar",
+                hasMcpFailures ? "bg-warning" : "bg-primary",
+              )}
+            />
+          ) : null}
         </MenuTrigger>
         <MenuPopup align="end" className="w-56" side="top" sideOffset={6}>
           <MenuItem
@@ -373,28 +408,50 @@ function SidebarAccountRow({
               {connect.label}
             </span>
           </MenuItem>
-          {pullRequestsSupported ? (
+          {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <MenuItem onClick={handlePullRequestsClick}>
               <PullRequestIcon className="fill-current" />
-              Pull Requests
+              <T>Pull Requests</T>
             </MenuItem>
           ) : null}
-          <MenuItem onClick={handleUsageClick}>
-            <UsageIcon className="fill-current" />
-            Usage
+          {issuesSupported && !hiddenEntries.includes("issues") ? (
+            <MenuItem onClick={handleIssuesClick}>
+              <IssueGlyph.issue />
+              {gt({ context: "sidebar link to the list of issues" })`Issues`}
+            </MenuItem>
+          ) : null}
+          {!hiddenEntries.includes("usage") ? (
+            <MenuItem onClick={handleUsageClick}>
+              <UsageIcon className="fill-current" />
+              <T>Usage</T>
+            </MenuItem>
+          ) : null}
+          <MenuItem onClick={handleWrappedClick}>
+            <GiftIcon />
+            <span className="min-w-0 flex-1 truncate">
+              <T>Wrapped 2026</T>
+            </span>
+            {isWrappedUnopened ? (
+              <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-primary" />
+            ) : null}
           </MenuItem>
           <MenuSeparator className="-mx-1" />
           <SidebarThemeSubmenu />
           <MenuItem onClick={() => navigateTo("/settings")}>
             <SettingsHexIcon />
-            Settings
+            <span className="min-w-0 flex-1 truncate">
+              <T>Settings</T>
+            </span>
+            {hasMcpFailures ? (
+              <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warning" />
+            ) : null}
           </MenuItem>
           {onSignIn ? (
             <>
               <MenuSeparator className="-mx-1" />
               <MenuItem data-testid="t3-connect-sign-in" onClick={onSignIn}>
                 <LogInIcon />
-                Sign in to T3 Connect
+                <T>Sign in to T3 Connect</T>
               </MenuItem>
             </>
           ) : null}

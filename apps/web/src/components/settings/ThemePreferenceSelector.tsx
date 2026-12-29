@@ -1,3 +1,5 @@
+import { useGT } from "gt-react";
+
 import type { CustomThemeSettings } from "../../theme";
 import { SettingsSubRow, SettingsSubRows } from "./settingsLayout";
 import { Slider } from "../ui/slider";
@@ -34,6 +36,7 @@ export function ThemePreferenceSelector({
   onHueChange: (hue: number) => void;
   onSaturationChange: (saturation: number) => void;
 }) {
+  const gt = useGT();
   const huePreview = `hsl(${theme.hue} 100% ${resolvedTheme === "dark" ? "62%" : "50%"})`;
   const saturationPreview = `hsl(${theme.hue} ${theme.saturation}% ${
     resolvedTheme === "dark" ? "62%" : "50%"
@@ -44,15 +47,15 @@ export function ThemePreferenceSelector({
       <SettingsSubRow
         title={
           <span className="flex items-center gap-2">
-            <span>Hue</span>
+            <span>{gt`Hue`}</span>
             <ThemeColorPreview color={huePreview} />
           </span>
         }
-        description="Pick the base color family for the interface."
+        description={gt`Pick the base color family for the interface.`}
         control={
           <div className="w-full sm:w-[28rem]">
             <Slider
-              aria-label="Theme hue"
+              aria-label={gt`Theme hue`}
               max={359}
               min={0}
               onChange={(value) => onHueChange(clampHue(value))}
@@ -66,15 +69,15 @@ export function ThemePreferenceSelector({
       <SettingsSubRow
         title={
           <span className="flex items-center gap-2">
-            <span>Saturation</span>
+            <span>{gt`Saturation`}</span>
             <ThemeColorPreview color={saturationPreview} />
           </span>
         }
-        description="Lower values neutralize the palette. Higher values make accents bolder."
+        description={gt`Lower values neutralize the palette. Higher values make accents bolder.`}
         control={
           <div className="w-full sm:w-[28rem]">
             <Slider
-              aria-label="Theme saturation"
+              aria-label={gt`Theme saturation`}
               max={100}
               min={0}
               onChange={(value) => onSaturationChange(clampSaturation(value))}

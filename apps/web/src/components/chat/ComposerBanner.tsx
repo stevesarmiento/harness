@@ -18,10 +18,12 @@ const surfaceColors = cn(
 // Fork: Forma banners outline with the composer banner border token.
 const neutralOutline = "[--chat-composer-attached-outline:var(--composer-banner-border)]";
 
+const errorColors =
+  "[--chat-composer-attached-outline:color-mix(in_srgb,var(--error)_32%,transparent)] [--chat-composer-attached-tint:color-mix(in_srgb,var(--error)_8%,transparent)]";
+
 const variantColors: Record<ComposerBannerVariant, string> = {
   default: neutralOutline,
-  error:
-    "[--chat-composer-attached-outline:color-mix(in_srgb,var(--error)_32%,transparent)] [--chat-composer-attached-tint:color-mix(in_srgb,var(--error)_8%,transparent)]",
+  error: errorColors,
   info: neutralOutline,
   success: neutralOutline,
   warning:
@@ -239,18 +241,27 @@ function Children({ className, render, ...props }: useRender.ComponentProps<"div
   });
 }
 
+const scrollMaxHeight = "max-h-[min(24rem,40dvh)]";
+
 function Scroll({ className, children, ...props }: ComponentProps<typeof ScrollArea>) {
   return (
     <ScrollArea
       radius="none"
       scrollFade
-      className={cn("h-auto max-h-[min(24rem,40dvh)]", className)}
+      overflowEdgeThreshold={1}
+      className={cn("h-auto", scrollMaxHeight, className)}
       {...props}
     >
-      {}
-      <div className="[[data-has-overflow-y]>&]:pe-2">{children}</div>
+      {/* WebKit can round a fitting card's scrollHeight 1px up. Padding for that rewraps text, which
+          clears the overflow and the padding again, forever. */}
+      <div className="[:is([data-overflow-y-start],[data-overflow-y-end])>&]:pe-2">{children}</div>
     </ScrollArea>
   );
+}
+
+/** Stacked `Scroll` regions that share the height of one. */
+function ScrollGroup({ className, ...props }: ComponentProps<"div">) {
+  return <div className={cn("flex flex-col", scrollMaxHeight, className)} {...props} />;
 }
 
 function Count({ className, ...props }: ComponentProps<"span">) {
@@ -310,6 +321,7 @@ export const ComposerBanner = {
   Actions,
   Children,
   Scroll,
+  ScrollGroup,
   Count,
   Body,
   Dot,

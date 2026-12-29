@@ -1,12 +1,17 @@
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
-import type { ServerLocalAgentSkill, ServerProviderSkill } from "@t3tools/contracts";
-import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
+import type { ServerLocalAgentSkill } from "@t3tools/contracts/localAgents";
+import type { ServerProviderSkill } from "@t3tools/contracts/server";
+import {
+  isProviderSkillUserInvocable,
+  providerSkillSearchText,
+} from "@t3tools/client-runtime/providerSkills";
 import {
   insertRankedSearchResult,
   normalizeSearchQuery,
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
 
+// Fork: project-local agent skills are searched alongside provider skills.
 type SearchableSkill = ServerLocalAgentSkill | ServerProviderSkill;
 
 function isLocalSkill(skill: SearchableSkill): skill is ServerLocalAgentSkill {
@@ -17,19 +22,20 @@ function isLocalSkill(skill: SearchableSkill): skill is ServerLocalAgentSkill {
 function dedupeSkillsByName(skills: ReadonlyArray<SearchableSkill>): SearchableSkill[] {
   const seenNames = new Set<string>();
   return skills.filter((skill) => {
-    const normalizedName = skill.name.trim().toLowerCase();
+    const normalizedName = providerSkillSearchText(skill.name.trim());
     if (seenNames.has(normalizedName)) return false;
     seenNames.add(normalizedName);
     return true;
   });
 }
 
-export function scoreProviderSkill(skill: SearchableSkill, query: string): number | null {
-  const normalizedName = skill.name.toLowerCase();
-  const normalizedLabel = formatProviderSkillDisplayName(skill).toLowerCase();
-  const normalizedShortDescription = skill.shortDescription?.toLowerCase() ?? "";
-  const normalizedDescription = skill.description?.toLowerCase() ?? "";
-  const normalizedScope = skill.scope?.toLowerCase() ?? "";
+export function scoreProviderSkill(skill: SearchableSkill, rawQuery: string): number | null {
+  const query = providerSkillSearchText(rawQuery);
+  const normalizedName = providerSkillSearchText(skill.name);
+  const normalizedLabel = providerSkillSearchText(formatProviderSkillDisplayName(skill));
+  const normalizedShortDescription = providerSkillSearchText(skill.shortDescription);
+  const normalizedDescription = providerSkillSearchText(skill.description);
+  const normalizedScope = providerSkillSearchText(skill.scope);
 
   const scores = [
     scoreQueryMatch({

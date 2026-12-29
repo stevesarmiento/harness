@@ -1,4 +1,7 @@
-import type { ServerLocalAgentCommand, ServerLocalAgentSkill } from "@t3tools/contracts";
+import type {
+  ServerLocalAgentCommand,
+  ServerLocalAgentSkill,
+} from "@t3tools/contracts/localAgents";
 
 type LocalAgentFrontmatter = Record<string, string>;
 

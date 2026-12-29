@@ -1,3 +1,5 @@
+import { T } from "gt-react";
+
 import { SidebarTrigger, useSidebar } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
@@ -23,7 +25,9 @@ export function DesktopSidebarReopenButton({ className }: DesktopSidebarReopenBu
           />
         }
       />
-      <TooltipPopup side="bottom">Open sidebar</TooltipPopup>
+      <TooltipPopup side="bottom">
+        <T>Open sidebar</T>
+      </TooltipPopup>
     </Tooltip>
   );
 }

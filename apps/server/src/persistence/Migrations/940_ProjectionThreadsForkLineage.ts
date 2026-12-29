@@ -1,13 +1,13 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
+import type * as SqlError from "effect/sql/SqlError";
 
 /**
  * `ADD COLUMN` on a database that already has the column is the only failure
  * this migration expects; anything else (locked db, disk full, corruption)
  * must fail the migration instead of being silently swallowed.
  */
-const ignoreDuplicateColumn = (error: SqlError) => {
+const ignoreDuplicateColumn = (error: SqlError.SqlError) => {
   const cause = error.reason.cause;
   const message = cause instanceof Error ? cause.message : String(cause);
   return message.includes("duplicate column name") ? Effect.void : Effect.fail(error);

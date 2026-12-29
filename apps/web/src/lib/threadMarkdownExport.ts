@@ -1,4 +1,4 @@
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 import { proposedPlanTitle } from "@t3tools/shared/proposedPlanText";
@@ -32,6 +32,7 @@ function metadata(label: string, value: string | null | undefined): string {
 }
 
 function messagesSection(projection: OrchestrationV2ThreadProjection): string {
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- text of the exported Markdown document
   if (projection.messages.length === 0) return "None.";
   return projection.messages
     .map((message, index) => {
@@ -67,6 +68,7 @@ function messagesSection(projection: OrchestrationV2ThreadProjection): string {
 
 function plansSection(projection: OrchestrationV2ThreadProjection): string {
   const plans = projection.plans.filter((plan) => plan.kind === "proposed_plan");
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- text of the exported Markdown document
   if (plans.length === 0) return "None.";
   return plans
     .map((plan, index) =>

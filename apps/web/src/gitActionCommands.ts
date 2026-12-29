@@ -1,4 +1,4 @@
-import type { GitKeybindingCommand, KeybindingCommand } from "@t3tools/contracts";
+import type { GitKeybindingCommand, KeybindingCommand } from "@t3tools/contracts/keybindings";
 
 const GIT_ACTION_KEYBINDING_COMMANDS = [
   "git.init",

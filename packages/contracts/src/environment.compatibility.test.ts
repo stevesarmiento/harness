@@ -1,7 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 
-import { EnvironmentId, ExecutionEnvironmentDescriptor, TrimmedNonEmptyString } from "./index.ts";
+import { EnvironmentId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 
 const FrozenUpstreamCapabilities = Schema.Struct({
   repositoryIdentity: Schema.Boolean,
@@ -21,9 +22,12 @@ const FrozenUpstreamDescriptor = Schema.Struct({
   capabilities: FrozenUpstreamCapabilities,
 });
 
+const decodeDescriptor = Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor);
+const decodeFrozenUpstreamDescriptor = Schema.decodeUnknownSync(FrozenUpstreamDescriptor);
+
 describe("execution environment extension compatibility", () => {
   it("accepts an upstream-shaped descriptor with no fork capabilities", () => {
-    const descriptor = Schema.decodeSync(ExecutionEnvironmentDescriptor)({
+    const descriptor = decodeDescriptor({
       environmentId: "00000000-0000-4000-8000-000000000001",
       label: "Upstream",
       platform: { os: "darwin", arch: "arm64" },
@@ -36,7 +40,7 @@ describe("execution environment extension compatibility", () => {
   });
 
   it("lets a frozen upstream decoder ignore additive capability fields", () => {
-    const descriptor = Schema.decodeUnknownSync(FrozenUpstreamDescriptor)({
+    const descriptor = decodeFrozenUpstreamDescriptor({
       environmentId: "00000000-0000-4000-8000-000000000002",
       label: "Forma",
       platform: { os: "linux", arch: "x64" },
@@ -44,7 +48,6 @@ describe("execution environment extension compatibility", () => {
       capabilities: {
         repositoryIdentity: true,
         projectLocalAgents: true,
-        versionedProjectFiles: true,
         projectEntryMutations: true,
         customAppIcons: true,
       },

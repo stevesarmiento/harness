@@ -1,3 +1,5 @@
+import { T, useGT, useMessages } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { Button } from "../ui/button";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { formatContextWindowTokens } from "~/lib/contextWindow";
@@ -33,6 +35,9 @@ export function ContextWindowMeter(props: {
   compactDisabledReason?: string | null | undefined;
 }) {
   const { usage, onCompact, compactDisabled, compactDisabledReason } = props;
+  const gt = useGT();
+  const m = useMessages();
+  const locale = useFormattingLocale();
   const variant = props.variant ?? "icon";
   const usedPercentage = formatPercentage(usage.usedPercentage);
   const normalizedPercentage = Math.max(0, Math.min(100, usage.usedPercentage ?? 0));
@@ -47,7 +52,7 @@ export function ContextWindowMeter(props: {
     : variant === "labeled"
       ? "var(--color-primary)"
       : "color-mix(in oklab, var(--color-muted-foreground) 72%, transparent)";
-  const visibleLabel = usedPercentage ?? formatContextWindowTokens(usage.usedTokens);
+  const visibleLabel = usedPercentage ?? formatContextWindowTokens(usage.usedTokens, locale);
   const isLabeled = variant === "labeled";
 
   return (
@@ -67,8 +72,8 @@ export function ContextWindowMeter(props: {
             )}
             aria-label={
               usage.maxTokens !== null && usedPercentage
-                ? `Context window ${usedPercentage} used`
-                : `Context window ${formatContextWindowTokens(usage.usedTokens)} tokens used`
+                ? gt`Context window ${{ percentage: usedPercentage }} used`
+                : gt`Context window ${{ tokens: formatContextWindowTokens(usage.usedTokens, locale) }} tokens used`
             }
           >
             <span
@@ -107,7 +112,7 @@ export function ContextWindowMeter(props: {
                 <span className="relative flex size-[15px] items-center justify-center rounded-full bg-background text-4xs font-medium text-muted-foreground">
                   {usage.usedPercentage !== null
                     ? Math.round(usage.usedPercentage)
-                    : formatContextWindowTokens(usage.usedTokens)}
+                    : formatContextWindowTokens(usage.usedTokens, locale)}
                 </span>
               ) : null}
             </span>
@@ -128,19 +133,21 @@ export function ContextWindowMeter(props: {
       >
         <div className="flex flex-col gap-2 p-(--floating-content-inset)">
           <div className="flex items-center justify-between gap-3">
-            <div className="font-medium text-muted-foreground text-xs">Context Window</div>
+            <div className="font-medium text-muted-foreground text-xs">
+              <T>Context Window</T>
+            </div>
             {usage.maxTokens !== null && usedPercentage ? (
               <div className="text-2xs tabular-nums text-muted-foreground/70">
                 <span>{usedPercentage}</span>
                 <span className="mx-1">·</span>
                 <span>
-                  {formatContextWindowTokens(usage.usedTokens)}/
-                  {formatContextWindowTokens(usage.maxTokens ?? null)}
+                  {formatContextWindowTokens(usage.usedTokens, locale)}/
+                  {formatContextWindowTokens(usage.maxTokens ?? null, locale)}
                 </span>
               </div>
             ) : (
               <div className="text-2xs tabular-nums text-muted-foreground/70">
-                {formatContextWindowTokens(usage.usedTokens)}
+                {formatContextWindowTokens(usage.usedTokens, locale)}
               </div>
             )}
           </div>
@@ -151,7 +158,7 @@ export function ContextWindowMeter(props: {
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={Math.round(normalizedPercentage)}
-              aria-label="Context window usage"
+              aria-label={gt`Context window usage`}
             >
               <div
                 className="h-full rounded-full transition-[width,background-color] duration-ui ease-motion-out motion-reduce:transition-none"
@@ -161,15 +168,19 @@ export function ContextWindowMeter(props: {
           ) : null}
           {showTotalProcessed ? (
             <div className="flex items-center justify-between gap-3 text-2xs leading-4">
-              <span className="text-muted-foreground/60">Total processed</span>
+              <span className="text-muted-foreground/60">
+                <T>Total processed</T>
+              </span>
               <span className="font-medium tabular-nums text-muted-foreground/80">
-                {formatContextWindowTokens(totalProcessedTokens)}
+                {formatContextWindowTokens(totalProcessedTokens, locale)}
               </span>
             </div>
           ) : null}
           {usage.cost != null ? (
             <div className="flex items-center justify-between gap-3 text-2xs leading-4">
-              <span className="text-muted-foreground/60">Cost</span>
+              <span className="text-muted-foreground/60">
+                <T>Cost</T>
+              </span>
               <span className="font-medium tabular-nums text-muted-foreground/80">
                 {formatContextWindowCost(usage.cost)}
               </span>
@@ -177,7 +188,7 @@ export function ContextWindowMeter(props: {
           ) : null}
           {usage.compactsAutomatically ? (
             <div className="mt-1 text-pretty text-2xs font-medium text-muted-foreground/70">
-              {formatContextWindowCompactionMessage(usage.autoCompactThreshold)}
+              {formatContextWindowCompactionMessage(usage.autoCompactThreshold, m, locale)}
             </div>
           ) : null}
           {onCompact ? (
@@ -190,7 +201,7 @@ export function ContextWindowMeter(props: {
                 onClick={onCompact}
               >
                 <Minimize2Icon aria-hidden="true" />
-                Compact context
+                <T>Compact context</T>
               </Button>
               {compactDisabled && compactDisabledReason ? (
                 <div className="text-pretty text-secondary-label text-2xs">

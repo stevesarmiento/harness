@@ -1,3 +1,5 @@
+import { useGT } from "gt-react";
+// Fork: Forma progress glyph.
 import { IconProgressIndicator as LoaderCircleIcon } from "symbols-react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
@@ -26,9 +28,10 @@ function Spinner({
   tone,
   ...props
 }: React.ComponentPropsWithoutRef<typeof LoaderCircleIcon> & VariantProps<typeof spinnerVariants>) {
+  const gt = useGT();
   return (
     <LoaderCircleIcon
-      aria-label="Loading"
+      aria-label={gt`Loading`}
       ref={observeVisibleAnimation}
       className={cn(spinnerVariants({ size, tone }), className)}
       role="status"

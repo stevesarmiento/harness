@@ -7,18 +7,10 @@ import Migration0028 from "./028_ProjectionThreadSessionInstanceId.ts";
 import Migration0029 from "./029_ProjectionThreadDetailOrderingIndexes.ts";
 import Migration0030 from "./030_ProjectionThreadShellArchiveIndexes.ts";
 
-/**
- * PR #1 used migration ids 26-31 for fork-only projections. Databases created
- * by that branch therefore report those ids as applied even though the
- * upstream migrations with the same ids never ran. Replay the idempotent
- * upstream effects here, repair only legacy role-based auth tables, and remove
- * the old mobile-visible Ask literal.
- *
- * Originally registered as fork id 38, now id 938 (reserved fork block).
- * Nothing here depends on the id it runs under: the legacy 26-31 history rows
- * are left in place (the migrator orders by id only, so their fork names are
- * harmless) and every replayed effect is idempotent.
- */
+// Fork: PR #1 recorded fork-only projections under ids 26-31, so upstream's migrations with those
+// ids never ran on those databases. This replays the idempotent upstream effects, repairs legacy
+// role-based auth tables and removes the old Ask literal. The legacy 26-31 history rows stay: the
+// migrator orders by id only. Originally fork id 38; nothing depends on the id it runs under.
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 

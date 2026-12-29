@@ -1,4 +1,4 @@
-import type { DesktopTheme } from "@t3tools/contracts";
+import type { DesktopTheme } from "@t3tools/contracts/ipc";
 
 export const THEME_STORAGE_KEY = "forma:theme";
 export const THEME_MEDIA_QUERY = "(prefers-color-scheme: dark)";
@@ -542,9 +542,7 @@ export function resolveDesktopTheme(theme: CustomThemeSettings, systemDark = fal
   return resolveThemeMode(theme, systemDark);
 }
 
-function ensureThemeColorMetaTag(
-  targetDocument?: DocumentLike | null,
-): HTMLMetaElement | null {
+function ensureThemeColorMetaTag(targetDocument?: DocumentLike | null): HTMLMetaElement | null {
   const safeDocument =
     targetDocument ?? (typeof document !== "undefined" ? (document as DocumentLike) : null);
   if (!safeDocument?.head || typeof safeDocument.createElement !== "function") {

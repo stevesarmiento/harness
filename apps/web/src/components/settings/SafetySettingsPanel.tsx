@@ -1,4 +1,5 @@
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
+import { useGT } from "gt-react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { usePrimarySettings, useUpdatePrimarySettings } from "../../hooks/useSettings";
@@ -11,11 +12,13 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
-import { searchableSetting } from "./settingsSearch";
+import { useSearchableSetting } from "./settingsSearch";
 
 const ORCHESTRATION_EVENTS_ENDPOINT_PATH = "/api/orchestration/events";
 
 export function SafetySettingsPanel() {
+  const gt = useGT();
+  const setting = useSearchableSetting();
   const settings = usePrimarySettings();
   const updateSettings = useUpdatePrimarySettings();
   const { copyToClipboard, isCopied } = useCopyToClipboard({
@@ -23,7 +26,7 @@ export function SafetySettingsPanel() {
       toastManager.add(
         stackedThreadToast({
           type: "success",
-          title: "Event stream URL copied",
+          title: gt`Event stream URL copied`,
         }),
       );
     },
@@ -31,7 +34,7 @@ export function SafetySettingsPanel() {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Could not copy event stream URL",
+          title: gt`Could not copy event stream URL`,
           description: error.message,
         }),
       );
@@ -42,16 +45,15 @@ export function SafetySettingsPanel() {
 
   return (
     <SettingsPageContainer>
-      <SettingsSection title="Filesystem">
+      <SettingsSection title={gt`Filesystem`}>
         <SettingsRow
-          id={searchableSetting("protected-paths").id}
-          title="Protected paths"
-          description="Skip OS-sensitive folders during browse and workspace scans."
+          {...setting("protected-paths")}
+          description={gt`Skip OS-sensitive folders during browse and workspace scans.`}
           resetAction={
             protectedPathsEnabled !==
             DEFAULT_UNIFIED_SETTINGS.safety.protectedFilesystemPathsEnabled ? (
               <SettingResetButton
-                label="protected paths"
+                ariaLabel={gt`Reset protected paths to default`}
                 onClick={() =>
                   updateSettings({
                     safety: {
@@ -73,17 +75,16 @@ export function SafetySettingsPanel() {
                   },
                 })
               }
-              aria-label="Protected paths"
+              aria-label={gt`Protected paths`}
             />
           }
         />
       </SettingsSection>
 
-      <SettingsSection title="Diagnostics">
+      <SettingsSection title={gt`Diagnostics`}>
         <SettingsRow
-          id={searchableSetting("event-stream").id}
-          title="Event stream"
-          description="Authenticated read-only stream for debugging orchestration events."
+          {...setting("event-stream")}
+          description={gt`Authenticated read-only stream for debugging orchestration events.`}
           status={
             <span className="text-code-compact block break-all font-mono text-foreground">
               {ORCHESTRATION_EVENTS_ENDPOINT_PATH}
@@ -95,7 +96,7 @@ export function SafetySettingsPanel() {
               variant="outline"
               onClick={() => copyToClipboard(ORCHESTRATION_EVENTS_ENDPOINT_PATH, undefined)}
             >
-              {isCopied ? "Copied" : "Copy URL"}
+              {isCopied ? gt`Copied` : gt`Copy URL`}
             </Button>
           }
         />

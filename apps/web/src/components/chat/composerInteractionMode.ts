@@ -1,4 +1,5 @@
-import type { ProviderInteractionMode } from "@t3tools/contracts";
+import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
+import { msg, type Msg } from "gt-react";
 import { createElement, type ComponentType } from "react";
 import { IconCursorarrowClick2 as BuildIcon } from "symbols-react";
 
@@ -42,7 +43,7 @@ const PlanIcon: ComposerInteractionModeIcon = ({ className }) =>
   );
 
 type ComposerInteractionModeOption = {
-  label: string;
+  label: string | Msg;
   description: string;
   icon: ComposerInteractionModeIcon;
   pillClassName: string;
@@ -53,15 +54,15 @@ export const composerInteractionModeConfig: Record<
   ComposerInteractionModeOption
 > = {
   default: {
-    label: "Build",
-    description: "Explore and implement changes.",
+    label: msg({ context: "interaction mode, agent implements changes" })`Build`,
+    description: msg("Explore and implement changes."),
     icon: BuildIcon,
     pillClassName:
       "border-sky-500/35 bg-sky-500/16 text-sky-800 dark:border-sky-400/35 dark:bg-sky-400/18 dark:text-sky-100",
   },
   plan: {
-    label: "Plan",
-    description: "Research and propose a plan without implementing.",
+    label: msg({ context: "interaction mode, agent only plans" })`Plan`,
+    description: msg("Research and propose a plan without implementing."),
     icon: PlanIcon,
     pillClassName:
       "border-amber-500/40 bg-amber-500/20 text-amber-900 dark:border-amber-400/35 dark:bg-amber-400/20 dark:text-amber-50",

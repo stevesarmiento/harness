@@ -6,12 +6,9 @@ export interface FileSaveCoordinatorOptions<A, E> {
   readonly persist: (contents: string) => Promise<AtomCommandResult<A, E>>;
   readonly onPendingChange: (pending: boolean) => void;
   /** Return false when another editor has newer unsaved contents. */
-  // Fork: `value` carries the persist result (the new file version).
-  readonly onConfirmed: (contents: string, value: A) => boolean | void;
-  /** Fork: lets the owner pause autosave after a failed persist, such as a version conflict. */
-  readonly onFailed?: (result: Extract<AtomCommandResult<A, E>, { readonly _tag: "Failure" }>) => {
-    readonly pause: boolean;
-  };
+  readonly onConfirmed: (contents: string) => boolean | void;
+  /** Called for every write that does not succeed; the draft stays pending. */
+  readonly onFailed?: (result: AtomCommandResult<A, E>) => void;
   /** Called when a write pass ends with nothing further scheduled. */
   readonly onSettled?: () => void;
 }
@@ -23,33 +20,23 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   private confirmedRevision = 0;
   private lastChangeAt = 0;
   private saving = false;
+  private sentContents = "";
   private disposed = false;
-  private paused = false;
   private flushing = false;
+  /** Set when the editor flushes or closes during a write, so a failed write of the newest draft is retried once. */
+  private retryFailedWrite = false;
 
   constructor(private readonly options: FileSaveCoordinatorOptions<A, E>) {}
 
   change(contents: string): void {
     if (this.disposed) return;
+    this.flushing = false;
+    this.retryFailedWrite = false;
     this.latestContents = contents;
     this.latestRevision += 1;
     this.lastChangeAt = Date.now();
     this.options.onPendingChange(true);
-    if (!this.paused) this.schedule(this.options.debounceMs);
-  }
-
-  resume(): void {
-    if (!this.paused) return;
-    this.paused = false;
-    if (this.latestRevision > 0) this.schedule(0);
-  }
-
-  reset(): void {
-    this.clearTimer();
-    this.latestRevision = 0;
-    this.confirmedRevision = 0;
-    this.paused = false;
-    this.options.onPendingChange(false);
+    this.schedule(this.options.debounceMs);
   }
 
   /** The newest contents not yet written, which is the last write this coordinator will make. */
@@ -57,16 +44,31 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     return this.latestRevision === this.confirmedRevision ? null : this.latestContents;
   }
 
+  /** Whether the running write sends text that the newest draft has already replaced. */
+  get isWritingOlderDraft(): boolean {
+    const newest = this.unconfirmedContents;
+    return this.saving && newest !== null && newest !== this.sentContents;
+  }
+
   /** Writes the newest draft now instead of after the debounce, then any draft queued behind it. */
   flush(): void {
     this.clearTimer();
     this.flushing = true;
+    this.retryFailedWrite = this.saving;
     void this.persistLatest();
+  }
+
+  /** Forgets the draft, so no later flush writes it. */
+  discard(): void {
+    this.clearTimer();
+    this.confirmedRevision = this.latestRevision;
+    this.options.onPendingChange(false);
   }
 
   dispose(): void {
     this.disposed = true;
     this.clearTimer();
+    this.retryFailedWrite = this.saving;
     if (this.latestRevision > 0) void this.persistLatest();
   }
 
@@ -86,31 +88,34 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
 
   private async persistLatest(): Promise<void> {
     if (this.saving) return;
-    if (
-      this.paused ||
-      this.latestRevision === this.confirmedRevision ||
-      this.options.canPersist?.() === false
-    ) {
+    if (this.latestRevision === this.confirmedRevision || this.options.canPersist?.() === false) {
       this.settle();
       return;
     }
 
     this.saving = true;
     const contents = this.latestContents;
-    const revision = this.latestRevision;
+    this.sentContents = contents;
+    const sentRevision = this.latestRevision;
     const result = await this.options.persist(contents);
+    const succeeded = result._tag === "Success";
+    // An undo back to the text that was just saved leaves nothing to send.
+    const revision =
+      succeeded && contents === this.latestContents ? this.latestRevision : sentRevision;
     let confirmed = false;
-    if (result._tag === "Success") {
+    if (succeeded) {
       this.confirmedRevision = revision;
-      // Fork: surface the persist result value (e.g. the new file version).
-      confirmed = this.options.onConfirmed(contents, result.value) !== false;
-    } else if (result._tag === "Failure") {
-      // Fork: let the owner pause autosave after a failed persist.
-      this.paused = this.options.onFailed?.(result).pause ?? false;
+      confirmed = this.options.onConfirmed(contents) !== false;
+    } else {
+      this.options.onFailed?.(result);
     }
 
     this.saving = false;
-    if (revision === this.latestRevision || this.paused) {
+    const wroteLatest = revision === this.latestRevision;
+    const retry = this.retryFailedWrite && !succeeded && wroteLatest;
+    // Keep the retry for the newest draft when an older write finished first.
+    if (wroteLatest) this.retryFailedWrite = false;
+    if (wroteLatest && !retry) {
       if (confirmed) this.options.onPendingChange(false);
       this.settle();
       return;
@@ -129,6 +134,7 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
 
   private settle(): void {
     this.flushing = false;
+    this.retryFailedWrite = false;
     this.options.onSettled?.();
   }
 }

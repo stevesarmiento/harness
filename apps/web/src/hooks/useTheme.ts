@@ -1,4 +1,4 @@
-import type { DesktopBridge, DesktopTheme } from "@t3tools/contracts";
+import type { DesktopBridge, DesktopTheme } from "@t3tools/contracts/ipc";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
@@ -244,6 +244,14 @@ function syncDesktopTheme(theme: DesktopTheme) {
 // Apply immediately on module load to prevent flash
 if (typeof document !== "undefined" && typeof window !== "undefined") {
   applyTheme(getStored());
+  // Missing preferences are valid. Only retry a failed startup read, once.
+  if (themeStorageReadFailure !== null) {
+    window.requestAnimationFrame(() => {
+      themeStorageReadFailure = null;
+      applyTheme(getStored());
+      emitChange();
+    });
+  }
 }
 
 function getSnapshot(): ThemeSnapshot {
@@ -343,6 +351,15 @@ export function getThemeSnapshot() {
 /** Fork: Forma's theme mode doubles as the appearance mode upstream shortcuts cycle. */
 export function setAppearanceMode(mode: ThemeMode): boolean {
   return setTheme(mode);
+}
+
+/** Re-applies the stored theme; standalone entry points call it before their first render. */
+export function refreshTheme(): void {
+  if (typeof window === "undefined") return;
+  lastAppliedTheme = null;
+  themeStorageReadFailure = null;
+  applyTheme(getStored(), true);
+  emitChange();
 }
 
 /** For code outside React (worker pools) that follows the rendered appearance. */

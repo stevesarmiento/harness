@@ -1,4 +1,7 @@
-import type { ServerLocalAgentCommand, ServerLocalAgentInventory } from "@t3tools/contracts";
+import type {
+  ServerLocalAgentCommand,
+  ServerLocalAgentInventory,
+} from "@t3tools/contracts/localAgents";
 import {
   parseLocalAgentCommandJsonDocument,
   parseLocalAgentCommandMarkdownDocument,
@@ -64,9 +67,10 @@ function buildLocalSkillContextBlock(input: {
       `<project-skill name="${skill.name}" path="${skill.path}">\n${skill.contents}\n</project-skill>`,
   );
 
-  return input.userPrompt.trim().length > 0
-    ? `${intro}\n\n${skillBlocks.join("\n\n")}\n\nUser request:\n${input.userPrompt.trim()}`
-    : `${intro}\n\n${skillBlocks.join("\n\n")}`;
+  const context = `${intro}\n\n${skillBlocks.join("\n\n")}`;
+  if (input.userPrompt.trim().length === 0) return context;
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- prompt text sent to the agent
+  return `${context}\n\nUser request:\n${input.userPrompt.trim()}`;
 }
 
 async function expandLocalCommandPrompt(input: {

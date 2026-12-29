@@ -10,6 +10,7 @@ import { cn } from "~/lib/utils";
 export function LogomarkFormaAnimated({ className, ...props }: SVGProps<SVGSVGElement>) {
   return (
     <svg
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
       aria-label="Forma"
       className={cn("forma-logomark-animated", className)}
       fill="none"
@@ -18,6 +19,7 @@ export function LogomarkFormaAnimated({ className, ...props }: SVGProps<SVGSVGEl
       xmlns="http://www.w3.org/2000/svg"
       {...props}
     >
+      {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product name */}
       <title>Forma</title>
       <path
         d="M212.06 3.50488C214.381 2.16517 217.24 2.16525 219.56 3.50488L425.372 122.329C427.692 123.669 429.122 126.145 429.122 128.824L429.121 366.475C429.121 369.154 427.691 371.63 425.371 372.97L239.56 480.247C234.948 482.91 230 484.737 224.927 485.728C221.415 486.414 218.023 483.461 218.023 479.165V253.589C218.023 249.123 215.641 244.997 211.773 242.764L16.4187 129.976C12.6981 127.827 11.8369 123.414 14.1873 120.715C17.5818 116.817 21.6372 113.445 26.2498 110.782L212.06 3.50488Z"

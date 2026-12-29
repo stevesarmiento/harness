@@ -64,16 +64,11 @@ function Host({ className, ...props }: ComponentProps<"div">) {
   );
 }
 
-function Main({ className, ...props }: ComponentProps<"div">) {
-  return (
-    <div
-      data-chat-composer-main-surface="true"
-      className={cn(
-        "group relative z-10 rounded-3xl p-px transition-colors duration-(--motion-duration-ui) ease-(--motion-ease-out) motion-reduce:transition-none",
-        className,
-      )}
-      {...props}
-    />
+// Fork: the Forma card is `.chat-composer-surface`; this only carries its radius and frame motion.
+export function composerMainSurfaceClassName(className?: string) {
+  return cn(
+    "group relative z-10 rounded-3xl p-px transition-colors duration-(--motion-duration-ui) ease-(--motion-ease-out) motion-reduce:transition-none",
+    className,
   );
 }
 
@@ -104,4 +99,4 @@ function ContextStrip({ className, children, ...props }: ComponentProps<"div">) 
   );
 }
 
-export const ComposerSurface = { Shell, Host, Main, ContextStrip };
+export const ComposerSurface = { Shell, Host, ContextStrip };
