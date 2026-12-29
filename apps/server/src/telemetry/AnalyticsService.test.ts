@@ -89,7 +89,8 @@ const sentBy = <E>(
               Layer.succeed(HostProcess.Architecture, "arm64"),
               Layer.succeed(HttpClient.HttpClient, client),
               ManagedPolicy.layerTest(policy),
-              ServerSettings.layerTest(settings),
+              // Fork: Forma saves no tier by default and that reads as off; these cases run an opted-in install.
+              ServerSettings.layerTest({ telemetryTier: "minimal", ...settings }),
             ),
           ),
         ),

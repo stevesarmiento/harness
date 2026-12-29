@@ -143,6 +143,7 @@ function makeFakeBrowserWindow() {
     restore: vi.fn(),
     setBackgroundColor: vi.fn(),
     setAutoHideCursor: vi.fn(),
+    setWindowButtonVisibility: vi.fn(),
     setBounds: vi.fn(),
     setFullScreen: vi.fn(),
     setOpacity: vi.fn(),
@@ -178,6 +179,7 @@ function makeFakeBrowserWindow() {
     setWindowButtonPosition: window.setWindowButtonPosition,
     setBackgroundThrottling: webContents.setBackgroundThrottling,
     setAutoHideCursor: window.setAutoHideCursor,
+    setWindowButtonVisibility: window.setWindowButtonVisibility,
     setFullScreen: window.setFullScreen,
     setOpacity: window.setOpacity,
     webContentsListeners,
@@ -202,6 +204,7 @@ const layerDesktopAssets = Layer.succeed(DesktopAssets.DesktopAssets, {
     png: Option.none<string>(),
   }),
   resolveResourcePath: () => Effect.succeed(Option.none<string>()),
+  resolveAppIconPath: () => Effect.succeed(Option.none<string>()),
 } satisfies DesktopAssets.DesktopAssets["Service"]);
 
 const layerDesktopServerExposure = Layer.succeed(DesktopServerExposure.DesktopServerExposure, {
@@ -1123,7 +1126,8 @@ describe("DesktopWindow", () => {
           admitted.action === "allow" ? admitted.overrideBrowserWindowOptions : undefined;
         assert.deepEqual(
           [options?.width, options?.height, options?.titleBarStyle],
-          [1024, 800, "hiddenInset"],
+          // Fork: Forma's title bar style.
+          [1024, 800, "hidden"],
         );
         assert.deepEqual(openHandler(popout), { action: "deny" });
 

@@ -13,7 +13,7 @@ import { useRenderedAppearance } from "~/hooks/useTheme";
 import { useThreadProjection } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
-import type { ThemeAppearance } from "~/themePalette";
+import type { ThemeAppearance } from "~/formaSyntaxTheme";
 import {
   buildThreadFindInput,
   type ThreadFindMatch,

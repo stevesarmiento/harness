@@ -8,6 +8,7 @@ import type { ClientSettings } from "@t3tools/contracts/settings";
 import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
+import { newestAgentSidebarRowLayout } from "@t3tools/client-runtime/thread-row-layout";
 import { getMessages, msg, onLocaleChange } from "gt-react";
 
 import { applyAppearanceContrast } from "./appearanceContrast";
@@ -42,15 +43,13 @@ import {
   useComposerDraftStore,
 } from "./composerDraftStore";
 import { environmentCatalog } from "./connection/catalog";
-import { startDefaultThemeAdoption } from "./hooks/useDefaultTheme";
-import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
-import { startThemeBackground } from "./themeBackground";
 import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLocalStorage";
 import { startHostEnvironmentLookup } from "./state/primaryEnvironment";
 import {
   ensureClientSettingsHydrated,
   getClientSettings,
   isClientSettingsHydrated,
+  persistClientSettingsUpdate,
   subscribeClientSettingsHydration,
   startModelPreferencesMigration,
   subscribeClientSettings,
@@ -69,7 +68,11 @@ import { getRouter, type AppRouter } from "./router";
 import { useThreadPopoutStore } from "./threadPopoutStore";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentProjects } from "./state/projects";
-import { primaryRelayTracingAllowedAtom, primaryServerConfigAtom } from "./state/server";
+import {
+  environmentServerConfigsAtom,
+  primaryRelayTracingAllowedAtom,
+  primaryServerConfigAtom,
+} from "./state/server";
 import { environmentShell } from "./state/shell";
 import { startWorkspaceFocus } from "./lib/workspaceFocus";
 import { startI18n, whenLocaleReady } from "./i18n/runtime";
@@ -252,6 +255,34 @@ function startBrowserChromeThemeSync(router: AppRouter): void {
   router.subscribe("onResolved", resync);
 }
 
+// The newest set queued, so repeated config pushes do not queue it again while it saves.
+let pendingSidebarRowLayoutSetAt = "";
+
+// Fork: upstream runs this from its theme adoption module, which Forma excises.
+/** An agent's sidebar row layout applies once per set, then local edits win. */
+function adoptAgentSidebarRowLayout(): void {
+  const newest = newestAgentSidebarRowLayout(
+    appAtomRegistry.get(environmentServerConfigsAtom).values(),
+    getClientSettings().sidebarRowLayoutSetAt,
+  );
+  if (newest === null || newest.setAt <= pendingSidebarRowLayoutSetAt) return;
+  pendingSidebarRowLayoutSetAt = newest.setAt;
+  // Compared again once queued, so a local edit saved meanwhile still wins.
+  void persistClientSettingsUpdate((settings) =>
+    settings.sidebarRowLayoutSetAt >= newest.setAt
+      ? settings
+      : { ...settings, sidebarRowLayout: newest.layout, sidebarRowLayoutSetAt: newest.setAt },
+  ).catch(() => {
+    // Retried on the next config change or launch.
+    if (pendingSidebarRowLayoutSetAt === newest.setAt) pendingSidebarRowLayoutSetAt = "";
+  });
+}
+
+function startAgentSidebarRowLayoutAdoption(): void {
+  appAtomRegistry.subscribe(environmentServerConfigsAtom, adoptAgentSidebarRowLayout);
+  adoptAgentSidebarRowLayout();
+}
+
 /**
  * Chat overlays belong to the thread they were opened in, so they drop when its view goes: the
  * route leaves the thread, or its pop-out closes.
@@ -328,10 +359,8 @@ export function startAppServices(): AppRouter {
   });
   startTelemetry();
   startClientErrorReporting();
-  startEnvironmentThemeRepaint();
-  startThemeBackground();
   startBrowserChromeThemeSync(router);
-  startDefaultThemeAdoption();
+  startAgentSidebarRowLayoutAdoption();
   startModelPreferencesMigration();
   startFollowingWorkspaceDefaults();
   startGitHubStarPromptSync();

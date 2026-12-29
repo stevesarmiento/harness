@@ -1,6 +1,7 @@
 import { useMessages, useGT } from "gt-react";
-import { memo, useRef } from "react";
-import { CheckIcon, CopyIcon, type LucideIcon } from "lucide-react";
+import { memo, useRef, type ComponentType } from "react";
+// Fork: Forma message actions use the SF-style glyph set.
+import { IconCheckmark as CheckIcon } from "symbols-react";
 import { Button } from "../ui/button";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import {
@@ -8,11 +9,12 @@ import {
   showAnchoredCopyErrorToast,
 } from "../ui/anchoredCopyToast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { MessageCopyIcon } from "../icons/custom";
 
 export const MessageCopyButton = memo(function MessageCopyButton({
   text,
   label: labelProp,
-  icon: Icon = CopyIcon,
+  icon: Icon = MessageCopyIcon,
   extraFlavors,
   size = "xs",
   variant = "outline",
@@ -20,10 +22,11 @@ export const MessageCopyButton = memo(function MessageCopyButton({
 }: {
   text: string;
   label?: string;
-  icon?: LucideIcon;
+  icon?: ComponentType<{ className?: string }>;
   extraFlavors?: Readonly<Record<string, string>>;
   size?: "xs" | "icon-xs";
-  variant?: "outline" | "ghost";
+  /** "subtle" is Forma's quiet outline for message actions. */
+  variant?: "outline" | "ghost" | "subtle";
   className?: string;
 }) {
   const m = useMessages();
@@ -46,7 +49,9 @@ export const MessageCopyButton = memo(function MessageCopyButton({
           ref={ref}
           type="button"
           size={size}
-          variant={variant === "ghost" ? "ghost-muted" : variant}
+          variant={
+            variant === "ghost" ? "ghost-muted" : variant === "subtle" ? "subtle-outline" : variant
+          }
           className={className}
         />
       }
@@ -56,7 +61,11 @@ export const MessageCopyButton = memo(function MessageCopyButton({
         </>
       }
     >
-      {isCopied ? <CheckIcon className="size-3 text-primary" /> : <Icon className="size-3" />}
+      {isCopied ? (
+        <CheckIcon className="size-3 fill-success text-success" />
+      ) : (
+        <Icon className="size-3 fill-current" />
+      )}
     </SharedTooltipTrigger>
   );
 });

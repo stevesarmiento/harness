@@ -1,5 +1,6 @@
 import { useGT, useMessages } from "gt-react";
-import { TerminalIcon } from "lucide-react";
+// Fork: Forma uses SF Symbols glyphs for context chips.
+import { IconAppleTerminal as TerminalIcon } from "symbols-react";
 
 import type { ContextPresentationCapability } from "../contextPresentationRegistry";
 import { ContextChipPopover, ContextChipShell } from "../contextChipParts";
@@ -24,13 +25,13 @@ export function TerminalContextInlineChip(props: TerminalContextInlineChipProps)
     return (
       <ContextChipPopover
         kind="terminal"
-        icon={<TerminalIcon />}
+        icon={<TerminalIcon className="fill-current" />}
         label={label}
         accessibleLabel={gt`Terminal excerpt, ${{ label }}`}
       >
         <div className="overflow-hidden rounded-md border border-border/70 bg-background/80">
           <div className="flex items-center gap-2 border-b border-border/70 px-3 py-2">
-            <TerminalIcon className="size-4 shrink-0 text-success" aria-hidden />
+            <TerminalIcon className="size-4 shrink-0 fill-current text-success" aria-hidden />
             <span className="min-w-0 truncate text-sm font-medium text-foreground">
               {terminalLabel}
             </span>
@@ -56,7 +57,7 @@ export function TerminalContextInlineChip(props: TerminalContextInlineChipProps)
     <ContextChipShell
       kind="terminal"
       {...(expired ? { state: "invalid" as const } : {})}
-      icon={<TerminalIcon />}
+      icon={<TerminalIcon className="fill-current" />}
       label={label}
       aria-label={
         expired ? gt`Terminal excerpt, ${{ label }}, expired` : gt`Terminal excerpt, ${{ label }}`

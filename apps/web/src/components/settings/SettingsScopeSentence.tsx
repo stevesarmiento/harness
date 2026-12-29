@@ -70,6 +70,8 @@ export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   "/settings/diffs",
   "/settings/snap-shot",
   "/settings/connections",
+  // Fork: protected paths always edit the primary environment's settings.
+  "/settings/safety",
   "/settings/access",
   "/settings/about",
   "/settings/open-source-licenses",

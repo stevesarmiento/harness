@@ -1,5 +1,5 @@
 {
-  "eb8939d7f18bd058": "O T3 Code não conseguiu iniciar",
+  "8f16bfc4f29b3ca3": "Forma failed to start",
   "eb7a98801da6a8d7": "Este T3 home não está disponível",
   "a296e790f9a214aa": ["Mudar para ", ["requestedApp"], "?"],
   "0ce4afa127b42905": ["Ao mudar, ", ["runningApp"], " será fechado. Os comandos nos terminais locais vão parar, e os agentes em execução podem ser interrompidos."],
@@ -28,9 +28,9 @@
   "4b99117c06a10209": ["Versão ", ["version"], ". Logs: ", ["logDir"]],
   "c7854618856ecd2f": ["Versão ", ["version"], ". O T3 Code tenta novamente em segundo plano. Logs: ", ["logDir"]],
   "4f12f349194f1c68": "O backend do WSL continua indisponível",
-  "1f0546c43b56fda7": "O T3 Code vai usar o backend do Windows nesta execução e tentar o WSL de novo na próxima vez que o app iniciar.",
+  "e542fd7d4c48be77": "Forma will use the Windows backend for this launch and retry WSL the next time the app starts.",
   "1d2cdba7f33a334f": "O backend do WSL não pôde iniciar",
-  "c3833e8fb4e7d79b": "Usando o backend do Windows para que o T3 Code possa abrir. Reative o backend do WSL em Configurações > Compartilhamento e acesso quando a distro do WSL for corrigida.",
+  "5b71a00988de1020": "Falling back to the Windows backend so Forma can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.",
   "f2fcf18e12c0e62e": "Outro servidor do T3 Code, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare esse servidor ou tente `t3 update`. Se o inicializador mais antigo não conseguir atualizar, execute `t3 service uninstall` e, se quiser, reinstale com `t3 service install` a partir de uma CLI atual. Use `npx t3@latest` se o `t3` estiver ausente ou desatualizado e passe `--base-dir` com o T3 home do serviço em cada comando. Depois, reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução.",
   "f0c0472d40ded9c8": [
     "Outro servidor do T3 Code, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare esse servidor ou tente `t3 update`. Se o inicializador mais antigo não conseguir atualizar, execute `t3 service uninstall` e, se quiser, reinstale com `t3 service install` a partir de uma CLI atual. Use `npx t3@latest` se o `t3` estiver ausente ou desatualizado e passe `",
@@ -108,7 +108,7 @@
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Estável",
   "401d077e95c45668": "Você está atualizado!",
-  "8fad8b3d58041567": ["O T3 Code ", ["version"], " é a versão mais recente disponível."],
+  "967eff89776cfb5f": ["Forma ", ["version"], " is currently the newest version available."],
   "bc180ba81f137d59": "Atualização disponível",
   "a26766a65f6111e3": "Há uma nova versão do T3 Code disponível.",
   "e63b9fa18a099b0c": ["O T3 Code ", ["version"], " está disponível."],

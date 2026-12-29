@@ -2495,6 +2495,8 @@ function FilePreviewPanelContent({
                 environmentId={environmentId}
                 cwd={hostFolderPath ?? cwd}
                 projectName={hostFolderPath ?? projectName}
+                // Fork: open file tabs follow a rename or delete made from the tree.
+                threadRef={threadRef}
                 hostFolder={hostFolderPath !== null}
                 selectedPath={
                   hostFolderPath === null

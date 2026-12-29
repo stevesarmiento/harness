@@ -113,6 +113,42 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  // Fork: a Forma ledger always records the 9xx block above upstream's ids, so unrecorded ids
+  // below the highest one are pending work, counted in the progress steps like any other.
+  it.effect("backfills V2 migrations that a recorded fork id would skip", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 54 });
+      yield* sql`
+        INSERT INTO effect_sql_migrations (migration_id, name)
+        VALUES (${BUILD_MIGRATION_HEAD}, 'ReconcileLegacyForkUpstreamOverlap')
+      `;
+      const expected = v2Migrations.filter(([id]) => id !== BUILD_MIGRATION_HEAD);
+      const current = yield* Ref.make<Progress | null>(null);
+      const steps: Array<Progress | null> = [];
+      const logger = Logger.make((options) => {
+        if (String(options.message).startsWith(DATABASE_MIGRATION_PROGRESS_MESSAGE)) {
+          steps.push(Ref.getUnsafe(current));
+        }
+      });
+
+      assert.deepStrictEqual(
+        yield* runMigrations().pipe(
+          Effect.provideService(DatabaseMigrationProgress.DatabaseMigrationProgress, { current }),
+          Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+        ),
+        expected,
+      );
+      assert.deepStrictEqual(
+        steps.map((step) => step && { current: step.current, total: step.total }),
+        expected.map((_, index) => ({ current: index + 1, total: expected.length })),
+      );
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      assert.isAbove(yield* v2TableCount, 0);
+      assert.deepStrictEqual(yield* runMigrations(), []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("keeps the migrations that finished before a later one failed", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

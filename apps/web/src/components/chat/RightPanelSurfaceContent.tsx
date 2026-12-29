@@ -1,4 +1,5 @@
 import { useGT } from "gt-react";
+import { APP_BASE_NAME } from "~/branding";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EditorId } from "@t3tools/contracts/editor";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -295,7 +296,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
         return (
           <PullRequestsUnavailableState
             title={gt`Pull requests unavailable`}
-            error={gt`Update this environment's T3 Code server to browse pull requests.`}
+            error={gt`Update this environment's ${{ app: APP_BASE_NAME }} server to browse pull requests.`}
           />
         );
       }
@@ -358,7 +359,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
           <PullRequestsUnavailableState
             icon={<IssueGlyph.issue />}
             title={gt`Issues unavailable`}
-            error={gt`Update this environment's T3 Code server to browse issues.`}
+            error={gt`Update this environment's ${{ app: APP_BASE_NAME }} server to browse issues.`}
           />
         );
       }

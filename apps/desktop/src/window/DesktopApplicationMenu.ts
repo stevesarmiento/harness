@@ -132,7 +132,7 @@ const checkForUpdatesFromMenu = Effect.fn("desktop.menu.checkForUpdates")(functi
       type: "info",
       title: m(msg("You're up to date!")),
       message: m(
-        msg`T3 Code ${{ version: updateState.currentVersion }} is currently the newest version available.`,
+        msg`Forma ${{ version: updateState.currentVersion }} is currently the newest version available.`,
       ),
       buttons: [m(msg("OK"))],
     });

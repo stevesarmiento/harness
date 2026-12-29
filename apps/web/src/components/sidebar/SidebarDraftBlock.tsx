@@ -3,7 +3,9 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { T, useGT, useMessages, plural, part } from "gt-react";
-import { SquarePenIcon, XIcon } from "lucide-react";
+import { XIcon } from "lucide-react";
+// Fork: Forma's unsent-work pen, matching the new-thread button.
+import { NewThreadIcon } from "../icons/custom";
 import {
   memo,
   useState,
@@ -227,7 +229,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
           style={{ "--sidebar-card-height": props.cardHeight } as CSSProperties}
         >
           <div className="flex h-5 min-w-0 items-center gap-1.5">
-            <SquarePenIcon aria-hidden className={draftPenClassName} />
+            <NewThreadIcon aria-hidden className={draftPenClassName} />
             {props.project ? (
               <ProjectFavicon
                 project={props.project}

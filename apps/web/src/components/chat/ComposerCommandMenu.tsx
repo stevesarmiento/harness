@@ -10,8 +10,13 @@ import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts
 import type { ProjectEntry } from "@t3tools/contracts/project";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t3tools/contracts/server";
+import type {
+  ServerLocalAgentCommand,
+  ServerLocalAgentSkill,
+} from "@t3tools/contracts/localAgents";
 import {
   BlocksIcon,
+  BotIcon,
   FolderIcon,
   MessagesSquareIcon,
   PackageIcon,
@@ -35,12 +40,15 @@ import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../compo
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
-import { Command, CommandGroup, CommandItem, CommandList } from "../ui/command";
+import { Command, CommandGroup, CommandGroupLabel, CommandItem, CommandList } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
-import { ComposerBanner } from "./ComposerBanner";
+import {
+  composerPopoverLabelClassName,
+  composerPopoverSurfaceClassName,
+} from "./composerPopoverStyles";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 
 export type ComposerCommandItem =
@@ -70,9 +78,23 @@ export type ComposerCommandItem =
     }
   | {
       id: string;
+      type: "local-slash-command";
+      command: ServerLocalAgentCommand;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
       type: "skill";
       provider: ProviderDriverKind;
       skill: ServerProviderSkill;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "local-skill";
+      skill: ServerLocalAgentSkill;
       label: string;
       description: string;
     }
@@ -112,6 +134,45 @@ export type ComposerCommandItem =
       modelSearchText: string;
     };
 
+interface ComposerCommandGroup {
+  id: string;
+  label: string | null;
+  items: ComposerCommandItem[];
+}
+
+/**
+ * Fork: Forma sections an unfiltered slash or skill menu by source. The
+ * composer builds those lists in section order, so grouping never reorders
+ * keyboard navigation.
+ */
+export function groupComposerCommandItems(
+  items: ComposerCommandItem[],
+  triggerKind: ComposerTriggerKind | null,
+  groupSections: boolean,
+): ComposerCommandGroup[] {
+  if (!groupSections || (triggerKind !== "slash-command" && triggerKind !== "skill")) {
+    return [{ id: "default", label: null, items }];
+  }
+  const sections: Array<{ id: string; label: string; types: ComposerCommandItem["type"][] }> =
+    triggerKind === "skill"
+      ? [
+          { id: "project", label: msg("Project"), types: ["local-skill"] },
+          { id: "provider", label: msg("Provider"), types: ["skill"] },
+        ]
+      : [
+          { id: "built-in", label: msg("Built-in"), types: ["slash-command"] },
+          { id: "project", label: msg("Project"), types: ["local-slash-command"] },
+          { id: "provider", label: msg("Provider"), types: ["provider-slash-command"] },
+          { id: "skills", label: msg("Skills"), types: ["skill", "local-skill"] },
+        ];
+  return sections.flatMap((section) => {
+    const sectionItems = items.filter((item) => section.types.includes(item.type));
+    return sectionItems.length > 0
+      ? [{ id: section.id, label: section.label, items: sectionItems }]
+      : [];
+  });
+}
+
 // Mounting every row only gets slow well past this; below it, plain rows cost less than a list.
 const MAX_PLAIN_ROWS = 50;
 
@@ -124,6 +185,13 @@ function isOwnFocusTarget(list: HTMLElement, listId: string, node: EventTarget |
   );
 }
 
+// Fork: project-local skills and commands carry a source badge like provider skills do.
+function hasSourceBadge(item: ComposerCommandItem) {
+  return (
+    item.type === "skill" || item.type === "local-skill" || item.type === "local-slash-command"
+  );
+}
+
 export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   listId: string;
   composerFormRef: RefObject<HTMLFormElement | null>;
@@ -131,6 +199,8 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   resolvedTheme: "light" | "dark";
   isLoading: boolean;
   triggerKind: ComposerTriggerKind | null;
+  /** Fork: section an unfiltered slash or skill list by source. */
+  groupSections?: boolean;
   emptyStateText?: string;
   activeItemId: string | null;
   onHighlightedItemChange: (itemId: string | null) => void;
@@ -140,6 +210,11 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   const gt = useGT();
   const m = useMessages();
   const listRef = useRef<HTMLDivElement>(null);
+  const groups = groupComposerCommandItems(
+    props.items,
+    props.triggerKind,
+    props.groupSections ?? false,
+  );
   const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
   const highlightScrollTopRef = useRef<number | null>(null);
   const pointerHighlightedItemIdRef = useRef<string | null>(null);
@@ -227,8 +302,9 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
       // aria-activedescendant names the highlighted row even when it is scrolled away.
       props.items.findIndex((item) => item.id === props.activeItemId),
       // Badges make skill rows taller. One measured skill row gives the list the height of the rest.
-      props.items.findIndex((item) => item.type === "skill"),
+      props.items.findIndex(hasSourceBadge),
     ].filter((index) => index >= 0);
+  const itemIndexById = new Map(props.items.map((item, index) => [item.id, index]));
   const renderRow = ({ item, index }: { item: ComposerCommandItem; index: number }) => (
     <ComposerCommandMenuItem
       key={item.id}
@@ -262,9 +338,13 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
         props.onHighlightedItemChange(itemId);
       }}
     >
-      <ComposerBanner.Surface
+      {/* Fork: Forma's floating popover surface with source-grouped sections. */}
+      <div
         ref={listRef}
-        className="flex min-h-0 w-full flex-col overflow-hidden pb-(--chat-composer-attachment-overlap) **:data-[slot=scroll-area-scrollbar]:data-[orientation=vertical]:my-4"
+        className={cn(
+          composerPopoverSurfaceClassName,
+          "flex min-h-0 w-full flex-col **:data-[slot=scroll-area-scrollbar]:data-[orientation=vertical]:my-3",
+        )}
         data-composer-command-drawer="true"
         onScrollCapture={(event) => {
           // Keeping the highlighted row in view must not close the tooltip it just opened.
@@ -283,37 +363,49 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             aria-label={
               props.triggerKind ? m(LISTBOX_LABEL_BY_TRIGGER[props.triggerKind]) : undefined
             }
-            className="min-h-0 scroll-pb-6"
+            className="min-h-0"
             scrollAreaClassName="max-h-72"
           >
-            <CommandGroup
-              ref={
-                virtualized
-                  ? (node) =>
-                      setScrollElement(
-                        node?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null,
-                      )
-                  : undefined
-              }
-            >
-              {virtualized ? (
+            {virtualized ? (
+              <CommandGroup
+                ref={(node) =>
+                  setScrollElement(
+                    node?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null,
+                  )
+                }
+              >
                 <LegendList<ComposerCommandItem>
                   scrollElement={scrollElement}
                   data={props.items}
                   keyExtractor={(item) => item.id}
                   renderItem={renderRow}
                   extraData={renderRow}
-                  getItemType={(item) => (item.type === "skill" ? "skill" : "other")}
+                  getItemType={(item) => (hasSourceBadge(item) ? "skill" : "other")}
                   estimatedItemSize={28}
                   alwaysRender={{ indices: pinnedIndices() }}
                 />
-              ) : (
-                props.items.map((item, index) => renderRow({ item, index }))
-              )}
-            </CommandGroup>
+              </CommandGroup>
+            ) : (
+              // Fork: plain lists keep Forma's source sections; long lists virtualize flat.
+              groups.map((group, groupIndex) => (
+                <div key={group.id}>
+                  {groupIndex > 0 ? <div aria-hidden className="mx-2 my-1 h-px bg-border" /> : null}
+                  <CommandGroup>
+                    {group.label ? (
+                      <CommandGroupLabel render={<div className={composerPopoverLabelClassName} />}>
+                        {m(group.label)}
+                      </CommandGroupLabel>
+                    ) : null}
+                    {group.items.map((item) =>
+                      renderRow({ item, index: itemIndexById.get(item.id) ?? 0 }),
+                    )}
+                  </CommandGroup>
+                </div>
+              ))
+            )}
           </CommandList>
         ) : (
-          <div className="px-5 pt-3.5 pb-7">
+          <div className="px-5 py-3.5">
             <p className="text-secondary-label text-xs">
               {props.isLoading
                 ? props.triggerKind === "skill" || props.triggerKind === "slash-command"
@@ -330,7 +422,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             </p>
           </div>
         )}
-      </ComposerBanner.Surface>
+      </div>
     </Command>
   );
 });
@@ -350,8 +442,13 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   onSelect: (item: ComposerCommandItem) => void;
 }) {
   const m = useMessages();
-  const skillSourceKind =
-    props.item.type === "skill" ? resolveProviderSkillSourceKind(props.item.skill) : null;
+  // Fork: project-local agent skills and commands carry the "Project" source badge.
+  const skillSourceKind: ProviderSkillSourceKind | null =
+    props.item.type === "skill"
+      ? resolveProviderSkillSourceKind(props.item.skill)
+      : props.item.type === "local-skill" || props.item.type === "local-slash-command"
+        ? "project"
+        : null;
   const isSlashSkill =
     props.triggerKind === "slash-command" && props.item.type === "skill" ? props.item.skill : null;
   const pullRequestPresentation =
@@ -414,6 +511,18 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           kind={props.item.pathKind}
           theme={props.resolvedTheme}
         />
+      ) : null}
+      {/* Fork: Forma marks built-in commands, provider commands and skills with glyphs. */}
+      {props.item.type === "slash-command" ? (
+        <BotIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+      ) : null}
+      {props.item.type === "provider-slash-command" ||
+      props.item.type === "local-slash-command" ||
+      props.item.type === "skill" ||
+      props.item.type === "local-skill" ? (
+        <span className="inline-flex size-4 shrink-0 items-center justify-center text-secondary-label">
+          <SkillGlyph className="size-3.5" />
+        </span>
       ) : null}
       {props.item.type === "thread" ? (
         <MessagesSquareIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
@@ -480,6 +589,25 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     </CommandItem>
   );
 });
+
+function SkillGlyph(props: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={props.className}
+      aria-hidden="true"
+    >
+      <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
+      <path d="m3.3 7 8.7 5 8.7-5" />
+      <path d="M12 22V12" />
+    </svg>
+  );
+}
 
 export function composerSuggestionOptionId(listId: string, itemId: string): string {
   // JSON escapes lone UTF-16 surrogates before URI encoding without losing identity.

@@ -1,5 +1,6 @@
 import { useGT } from "gt-react";
-import { LoaderCircleIcon } from "lucide-react";
+// Fork: Forma progress glyph.
+import { IconProgressIndicator as LoaderCircleIcon } from "symbols-react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { cn } from "~/lib/utils";

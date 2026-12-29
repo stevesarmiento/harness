@@ -8,10 +8,15 @@ import type {
   ContextMenuOpenContext as TreeContextMenuOpenContext,
 } from "@pierre/trees";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import type { ProjectEntry } from "@t3tools/contracts/project";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import {
+  executeAtomQuery,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -37,6 +42,10 @@ import {
   pierreTreeStyle,
   titleClippedPierreTreeRow,
 } from "~/pierre-tree-theme";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { projectEnvironment } from "~/state/projects";
+import { useRightPanelStore } from "~/rightPanelStore";
 
 import { joinHostPath } from "./filePath";
 import { isMarkdownPreviewFile } from "./filePreviewMode";
@@ -65,6 +74,8 @@ interface FileBrowserPanelProps {
   environmentId: EnvironmentId;
   cwd: string;
   projectName: string;
+  /** Fork: the thread whose open file surfaces follow a rename or delete. */
+  threadRef?: ScopedThreadRef;
   selectedPath: string | null;
   selectedPathRevealId: number;
   onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
@@ -184,6 +195,7 @@ export default function FileBrowserPanel({
   environmentId,
   cwd,
   projectName,
+  threadRef,
   selectedPath: requestedPath,
   selectedPathRevealId,
   onOpenFile,
@@ -228,6 +240,11 @@ export default function FileBrowserPanel({
   const { entries, entryKinds, treePaths, directoryPaths, expandableDirectoryPaths } =
     buildTreeEntries(directoryEntries, pathSearch.entries, pathSearch.isPending, query);
   const entryKindsRef = useRef(entryKinds);
+  // Fork: workspace entry create/rename/delete from the tree's context menu.
+  const writeFile = useAtomCommand(projectEnvironment.writeFile);
+  const createDirectory = useAtomCommand(projectEnvironment.createDirectory);
+  const renameEntry = useAtomCommand(projectEnvironment.renameEntry);
+  const deleteEntry = useAtomCommand(projectEnvironment.deleteEntry);
   const previousTreePathsRef = useRef<readonly string[] | null>(null);
   const syncingSelectionRef = useRef(false);
   const selectedFilesRef = useRef<readonly string[]>([]);
@@ -253,6 +270,9 @@ export default function FileBrowserPanel({
         return;
       }
       const relativePath = item.path.replace(/\/$/, "");
+      // Fork: the entry kind names the rename and delete prompts.
+      const kind =
+        entryKindsRef.current.get(relativePath) ?? (item.path.endsWith("/") ? "directory" : "file");
       const mention = serializeComposerFileLink(panelPath(relativePath));
       const pointer = contextMenuPointerRef.current;
       const pointerIsFresh = pointer !== null && performance.now() - pointer.at < 1000;
@@ -280,6 +300,22 @@ export default function FileBrowserPanel({
           [
             ...(isFile ? [{ id: "open-in-new-tab", label: gt`Open in new tab` }] : []),
             ...(canOpenPreview ? [{ id: "open-preview", label: gt`Open preview` }] : []),
+            // Fork: entry management stays inside the workspace; host folders are browse-only.
+            ...(hostFolder
+              ? []
+              : [
+                  { id: "new-file", label: gt`New file` },
+                  { id: "new-folder", label: gt`New folder` },
+                  {
+                    id: "rename",
+                    label: gt({ context: "verb, renames a file or folder" })`Rename`,
+                  },
+                  {
+                    id: "delete",
+                    label: gt({ context: "verb, deletes a file or folder" })`Delete`,
+                    destructive: true,
+                  },
+                ]),
             ...fileMenuItems,
             ...(downloadFile && item.kind !== "directory"
               ? [
@@ -303,6 +339,113 @@ export default function FileBrowserPanel({
           pointerIsFresh ? pointer.source : undefined,
         );
         if (clicked === null) return;
+        // Fork: workspace entry create/rename/delete. Server paths and open tabs use panel paths.
+        const entryPath = projectPanelPath(relativePath);
+        const failed = (title: string, cause: unknown) =>
+          toastManager.add({
+            type: "error",
+            title,
+            description: cause instanceof Error ? cause.message : String(cause),
+          });
+        if (clicked === "new-file" || clicked === "new-folder") {
+          const parentPath =
+            kind === "directory"
+              ? relativePath
+              : relativePath.slice(0, Math.max(0, relativePath.lastIndexOf("/")));
+          const creatingFile = clicked === "new-file";
+          const name = view.prompt(creatingFile ? gt`Name the new file` : gt`Name the new folder`);
+          if (!name?.trim()) return;
+          const targetPath = projectPanelPath([parentPath, name.trim()].filter(Boolean).join("/"));
+          if (creatingFile) {
+            // Fork: a write replaces what is there, so refuse a name that is already taken.
+            const existing = await executeAtomQuery(
+              appAtomRegistry,
+              projectEnvironment.readFile({
+                environmentId,
+                input: { cwd, relativePath: targetPath, allowMissing: true },
+              }),
+              { refresh: true, reportFailure: false, reportDefect: false },
+            );
+            if (existing._tag === "Failure" || existing.value.exists !== false) {
+              failed(
+                gt`Failed to create file`,
+                existing._tag === "Failure"
+                  ? squashAtomCommandFailure(existing)
+                  : gt`“${{ name: name.trim() }}” already exists.`,
+              );
+              return;
+            }
+          }
+          const result = creatingFile
+            ? await writeFile({
+                environmentId,
+                input: { cwd, relativePath: targetPath, contents: "" },
+              })
+            : await createDirectory({
+                environmentId,
+                input: { cwd, relativePath: targetPath },
+              });
+          if (result._tag === "Failure") {
+            failed(
+              creatingFile ? gt`Failed to create file` : gt`Failed to create folder`,
+              squashAtomCommandFailure(result),
+            );
+            return;
+          }
+          refresh();
+          if (creatingFile) onOpenFile(targetPath);
+          return;
+        }
+        if (clicked === "rename") {
+          const name = view.prompt(
+            kind === "directory" ? gt`Rename folder` : gt`Rename file`,
+            relativePath.slice(relativePath.lastIndexOf("/") + 1),
+          );
+          if (!name?.trim()) return;
+          const sourceParent = relativePath.slice(0, Math.max(0, relativePath.lastIndexOf("/")));
+          const targetPath = projectPanelPath(
+            [sourceParent, name.trim()].filter(Boolean).join("/"),
+          );
+          if (targetPath === entryPath) return;
+          const result = await renameEntry({
+            environmentId,
+            input: { cwd, fromRelativePath: entryPath, toRelativePath: targetPath },
+          });
+          if (result._tag === "Failure") {
+            failed(gt`Failed to rename entry`, squashAtomCommandFailure(result));
+            return;
+          }
+          if (threadRef) {
+            useRightPanelStore
+              .getState()
+              .renameFileSurfaces(threadRef, entryPath, targetPath, result.value.kind);
+          }
+          refresh();
+          return;
+        }
+        if (clicked === "delete") {
+          const confirmed = await api.dialogs.confirm(
+            kind === "directory"
+              ? gt`Delete folder “${{ path: relativePath }}”? Its contents will also be deleted.`
+              : gt`Delete file “${{ path: relativePath }}”?`,
+          );
+          if (!confirmed) return;
+          const result = await deleteEntry({
+            environmentId,
+            input: { cwd, relativePath: entryPath, recursive: kind === "directory" },
+          });
+          if (result._tag === "Failure") {
+            failed(gt`Failed to delete entry`, squashAtomCommandFailure(result));
+            return;
+          }
+          if (threadRef) {
+            useRightPanelStore
+              .getState()
+              .removeFileSurfaces(threadRef, entryPath, result.value.kind);
+          }
+          refresh();
+          return;
+        }
         // Open-with submenu ids are absent from the top-level item list.
         const isFileMenuAction =
           fileMenuItems.some((entry) => entry.id === clicked) || clicked.startsWith("editor:");

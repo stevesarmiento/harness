@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 
 import { applyLanguage } from "../../i18n/messages.ts";
 import * as DesktopClientSettings from "../../settings/DesktopClientSettings.ts";
+import * as DesktopAppIcon from "../../app/DesktopAppIcon.ts";
 import * as DesktopSnapShot from "../../snapShot/DesktopSnapShot.ts";
 import * as DesktopTray from "../../window/DesktopTray.ts";
 import * as IpcChannels from "../channels.ts";
@@ -26,9 +27,11 @@ export const setClientSettings = DesktopIpc.makeIpcMethod({
   result: Schema.Void,
   handler: Effect.fn("desktop.ipc.clientSettings.set")(function* (settings) {
     const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
+    const appIcon = yield* DesktopAppIcon.DesktopAppIcon;
     const snapShot = yield* DesktopSnapShot.DesktopSnapShot;
     const tray = yield* DesktopTray.DesktopTray;
     yield* clientSettings.set(settings);
+    yield* appIcon.apply(settings.appIcon);
     yield* snapShot.configure(settings);
     yield* tray.configure(settings.keepRunningInTray);
     yield* applyLanguage(settings.language);

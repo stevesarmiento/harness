@@ -547,6 +547,40 @@ const migrationEntries = [
     () => import("./Migrations/189_SharedSessionSubagentIndexes.ts"),
   ],
   [190, "LaunchNotices", () => import("./Migrations/190_LaunchNotices.ts")],
+  // Fork: 935-941 is the reserved fork block; lower ids belong to upstream. Live Forma databases
+  // recorded all seven, so they stay registered even where V2 dropped the feature. Never migrate
+  // ~/.t3 with this fork: it may carry these names under ids 35-40.
+  [
+    935,
+    "ProjectionProjectComponentPreviewConfig",
+    () => import("./Migrations/935_ProjectionProjectComponentPreviewConfig.ts"),
+  ],
+  [
+    936,
+    "ProjectionProjectComponentPreviewWorkspaceRecords",
+    () => import("./Migrations/936_ProjectionProjectComponentPreviewWorkspaceRecords.ts"),
+  ],
+  [
+    937,
+    "ResetProjectComponentPreviewState",
+    () => import("./Migrations/937_ResetProjectComponentPreviewState.ts"),
+  ],
+  [
+    938,
+    "ReconcileLegacyForkMigrationHistory",
+    () => import("./Migrations/938_ReconcileLegacyForkMigrationHistory.ts"),
+  ],
+  [939, "ThreadExtensionQueue", () => import("./Migrations/939_ThreadExtensionQueue.ts")],
+  [
+    940,
+    "ProjectionThreadsForkLineage",
+    () => import("./Migrations/940_ProjectionThreadsForkLineage.ts"),
+  ],
+  [
+    941,
+    "ReconcileLegacyForkUpstreamOverlap",
+    () => import("./Migrations/941_ReconcileLegacyForkUpstreamOverlap.ts"),
+  ],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -654,17 +688,25 @@ export function checkMigrationHistory(
         "Cannot upgrade V2 preview with unexpected later migrations. Start the build that wrote this database.",
     };
   }
-  const latest = history.at(-1)?.id ?? 0;
   const names = new Map(history.map(({ id, name }) => [id, name]));
+  // Fork: a Forma ledger's highest id is in the 9xx block, so upstream ids below it are routinely
+  // unrecorded and runMigrations applies them. Only an id recorded under another name is a clash.
   for (const [id, name] of migrationManifest) {
-    if (id < FIRST_V2_MIGRATION_ID || id > latest || id > throughId) continue;
+    if (id < FIRST_V2_MIGRATION_ID || id > throughId) continue;
     const actual = names.get(id);
-    if (actual !== name) {
+    if (actual !== undefined && actual !== name) {
       return {
-        reason: `This database's migration history would skip ${id}_${name} (recorded: ${actual ?? "nothing"}). Start the build that wrote it, or report this migration history so an upgrade path can be added.`,
+        reason: `This database's migration history would skip ${id}_${name} (recorded: ${actual}). Start the build that wrote it, or report this migration history so an upgrade path can be added.`,
       };
     }
   }
+  // Fork: `latest` is the last manifest id before the first unrecorded one, not the highest
+  // recorded id (always 941 here). Callers compare it with BUILD_MIGRATION_HEAD to find pending work.
+  const firstPending = migrationManifest.findIndex(([id]) => !names.has(id));
+  const latest =
+    firstPending === -1
+      ? (history.at(-1)?.id ?? 0)
+      : (migrationManifest[firstPending - 1]?.[0] ?? 0);
   return { history, latest, preview: history !== recorded };
 }
 
@@ -673,7 +715,7 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
   const tables = yield* sql`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
   `;
-  if (tables.length === 0) return { latest: 0, preview: false };
+  if (tables.length === 0) return { latest: 0, preview: false, recordedIds: new Set<number>() };
   const recorded = yield* sql<MigrationRow>`
     SELECT migration_id AS id, name FROM effect_sql_migrations ORDER BY migration_id
   `;
@@ -690,7 +732,11 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
       "Database migration history diverges from this build; recorded migration ids are skipped, not reconciled by name.",
     ).pipe(Effect.annotateLogs({ divergent }));
   }
-  return { latest: result.latest, preview: result.preview };
+  return {
+    latest: result.latest,
+    preview: result.preview,
+    recordedIds: new Set(result.history.map(({ id }) => id)),
+  };
 });
 
 export const isDatabaseBusy = (cause: unknown) =>
@@ -718,6 +764,36 @@ export const checkDatabaseFile = Effect.fn("checkDatabaseFile")(function* (
 
 const run = Migrator.make({});
 
+// Fork: the Migrator only applies ids above the highest recorded one, and a Forma ledger tops out
+// in the 9xx block. This applies one upstream id below it the way the Migrator would: ledger row
+// first, then the migration, in one transaction.
+const backfillSkippedMigration = Effect.fn("backfillSkippedMigration")(function* ([
+  id,
+  name,
+  load,
+]: (typeof migrationEntries)[number]) {
+  const sql = yield* SqlClient.SqlClient;
+  const migration = (yield* Effect.promise(load)).default;
+  yield* sql
+    .withTransaction(
+      Effect.gen(function* () {
+        yield* sql`INSERT INTO effect_sql_migrations ${sql.insert([{ migration_id: id, name }])}`
+          .withoutTransform;
+        yield* Effect.mapError(
+          migration,
+          (cause) =>
+            new Migrator.MigrationError({
+              cause,
+              kind: "Failed",
+              message: `Backfilled migration "${id}_${name}" failed`,
+            }),
+        );
+      }),
+    )
+    .pipe(Effect.withSpan(`Migrator backfill ${id}_${name}`));
+  return [id, name] as const;
+});
+
 export interface RunMigrationsOptions {
   readonly toMigrationInclusive?: number | undefined;
 }
@@ -726,16 +802,23 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
-  const { latest: latestRecordedId, preview } = yield* checkMigrations(toMigrationInclusive);
+  const {
+    latest: latestRecordedId,
+    preview,
+    recordedIds,
+  } = yield* checkMigrations(toMigrationInclusive);
   // The desktop waits past its readiness budget until the finished line follows this one.
   if (preview || latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)) {
     yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
   }
   const previewMigrations = preview ? yield* reconcileV2PreviewMigration() : [];
+  // Fork: every unrecorded id is pending, not only ids above the highest recorded one, so the
+  // upstream ids a Forma ledger's 9xx block hides run here with the same progress and transactions.
   const pending = migrationEntries.filter(
     ([id]) =>
-      id > latestRecordedId && (toMigrationInclusive === undefined || id <= toMigrationInclusive),
+      !recordedIds.has(id) && (toMigrationInclusive === undefined || id <= toMigrationInclusive),
   );
+  const highestRecordedId = Math.max(0, ...recordedIds);
   // One transaction per migration: an index build on a large database can take minutes, and a
   // restart then resumes after the last finished migration instead of rolling all of them back.
   const executedMigrations: Array<readonly [id: number, name: string]> = [...previewMigrations];
@@ -745,7 +828,8 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
       pending.some(([id]) => id === 139 || id === 149 || id === 153 || id === 185)
         ? yield* migrationPrefetch()
         : undefined;
-    for (const [index, [id, name]] of pending.entries()) {
+    for (const [index, entry] of pending.entries()) {
+      const [id, name] = entry;
       const step = {
         current: index + 1,
         total: pending.length,
@@ -763,7 +847,11 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
         );
       }
       if (index === 0 && prefetch) yield* prefetch;
-      executedMigrations.push(...(yield* run({ loader: makeMigrationLoader(id) })));
+      if (id > highestRecordedId) {
+        executedMigrations.push(...(yield* run({ loader: makeMigrationLoader(id) })));
+      } else {
+        executedMigrations.push(yield* backfillSkippedMigration(entry));
+      }
     }
   }).pipe(
     Effect.scoped,

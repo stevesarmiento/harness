@@ -10,16 +10,7 @@ import { addedOrderIndex, formatAttachmentSize } from "@t3tools/client-runtime/s
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { T, useGT, useMessages, plural, part } from "gt-react";
-import {
-  CircleAlertIcon,
-  FileIcon,
-  FolderIcon,
-  ImageIcon,
-  KeyRoundIcon,
-  PaperclipIcon,
-  PlayIcon,
-  XIcon,
-} from "lucide-react";
+import { CircleAlertIcon, ImageIcon, PlayIcon, XIcon } from "lucide-react";
 import { type ComponentProps, type Ref, useLayoutEffect, useRef } from "react";
 
 import {
@@ -51,7 +42,6 @@ import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ComposerImageThumbnail } from "./ComposerImageThumbnail";
 import { isQueuedFileAttachment } from "./queuedMessageEdit";
 import { fileFitsUploadLimit } from "./composerAttachmentFiles";
@@ -837,6 +827,7 @@ export function ComposerQueuedAttachmentRow({
   );
 }
 
+// Fork: Forma's add-actions menu opens this picker; upstream's paperclip button is not rendered.
 // Kept outside the composer footer: on mobile the picker blurs the editor and the
 // footer unmounts, and a detached input never delivers its change event.
 export function ComposerAttachInput({
@@ -858,84 +849,5 @@ export function ComposerAttachInput({
         onPickFiles(files);
       }}
     />
-  );
-}
-
-export function ComposerAttachButton({
-  onOpenPicker,
-  onPickFolder,
-  onAddSecret,
-}: {
-  readonly onOpenPicker: () => void;
-  /** Present when a folder can be attached; the button then opens a menu. */
-  readonly onPickFolder?: (() => void) | undefined;
-  /** Present when the environment can keep a key out of chat; the button then opens a menu. */
-  readonly onAddSecret?: (() => void) | undefined;
-}) {
-  const gt = useGT();
-  // The clip's weight sits in its upper loop; 1px down reads as centered on the row.
-  const icon = <PaperclipIcon className="translate-y-px" />;
-  if (onPickFolder === undefined && onAddSecret === undefined) {
-    return (
-      <SharedTooltipTrigger
-        render={
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={onOpenPicker}
-            aria-label={gt`Attach files`}
-          />
-        }
-        label={
-          <>
-            <T>Attach files</T>
-          </>
-        }
-      >
-        {icon}
-      </SharedTooltipTrigger>
-    );
-  }
-  const label =
-    onAddSecret === undefined
-      ? gt`Attach files or a folder`
-      : onPickFolder === undefined
-        ? gt`Attach files or a secret`
-        : gt`Attach`;
-  return (
-    <Menu>
-      <SharedTooltipTrigger
-        render={
-          <MenuTrigger
-            render={<Button type="button" variant="ghost" size="icon-sm" aria-label={label} />}
-          />
-        }
-        label={label}
-      >
-        {icon}
-      </SharedTooltipTrigger>
-      <MenuPopup align="start" {...composerFloatingLayerProps}>
-        <MenuItem onClick={onOpenPicker}>
-          <FileIcon />
-          <T context="attach menu item, opens a file picker">Files…</T>
-        </MenuItem>
-        {onPickFolder ? (
-          <MenuItem onClick={onPickFolder}>
-            <FolderIcon />
-            <T context="attach menu item, opens a folder picker">Folder…</T>
-          </MenuItem>
-        ) : null}
-        {onAddSecret ? (
-          <MenuItem onClick={onAddSecret}>
-            <KeyRoundIcon />
-            <T context="attach menu item, opens a dialog to add an API key or password to the message">
-              Secret…
-            </T>
-          </MenuItem>
-        ) : null}
-      </MenuPopup>
-    </Menu>
   );
 }

@@ -57,10 +57,14 @@ import {
   previewThreads,
   seededPreviewRandom,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
+import { sidebarRowLayoutEditedAt } from "@t3tools/client-runtime/thread-row-layout";
 
 import { cn } from "~/lib/utils";
-import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
-import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
+import {
+  getClientSettings,
+  updateClientSettings,
+  useClientSettings,
+} from "../../hooks/useSettings";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import {
@@ -107,6 +111,15 @@ import {
 } from "../ui/dialog";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+
+// Fork: lives here because upstream keeps it in the excised default-theme adoption module.
+/** The time to store with a layout edited or reset in this client's Settings. */
+export function localSidebarRowLayoutSetAt(): string {
+  return sidebarRowLayoutEditedAt(
+    getClientSettings().sidebarRowLayoutSetAt,
+    new Date().toISOString(),
+  );
+}
 
 function saveLayout(layout: SidebarRowLayout) {
   updateClientSettings({

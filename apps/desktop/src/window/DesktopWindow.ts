@@ -15,7 +15,7 @@ import { msg } from "gt-i18n";
 
 import type { DesktopSnapShotEvent } from "@t3tools/contracts/ipc";
 import type { DatabaseMigrationProgress } from "@t3tools/contracts/server";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { type ClientSettings, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 
 import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopClerk from "../app/DesktopClerk.ts";
@@ -125,6 +125,7 @@ type DesktopWindowRuntimeServices =
   | DesktopEnvironment.DesktopEnvironment
   | DesktopState.DesktopState
   | DesktopAssets.DesktopAssets
+  | DesktopClientSettings.DesktopClientSettings
   | DesktopAppSettings.DesktopAppSettings
   | DesktopClientSettings.DesktopClientSettings
   | ElectronApp.ElectronApp
@@ -136,6 +137,7 @@ type DesktopWindowRuntimeServices =
   | PreviewManager.PreviewManager;
 
 export type DesktopWindowError =
+  | DesktopAssets.DesktopAssetProbeError
   | ElectronWindow.ElectronWindowCreateError
   | PreviewManager.PreviewManagerError;
 
@@ -178,12 +180,11 @@ const { logInfo: logWindowInfo, logWarning: logWindowWarning } =
   makeComponentLogger("desktop-window");
 
 function getIconOption(
-  iconPaths: DesktopAssets.DesktopIconPaths,
+  iconPath: Option.Option<string>,
   platform: NodeJS.Platform,
 ): { icon: string } | Record<string, never> {
   if (platform === "darwin") return {};
-  const ext = platform === "win32" ? "ico" : "png";
-  return Option.match(iconPaths[ext], {
+  return Option.match(iconPath, {
     onNone: () => ({}),
     onSome: (icon) => ({ icon }),
   });
@@ -404,6 +405,7 @@ function fitUnmaximizedWindowAfterDisplayRemoval(
 function buildConnectingSplashDataUrl(
   shouldUseDarkColors: boolean,
   progress: DatabaseMigrationProgress | null,
+  idleMessage: string,
 ): string {
   const background = getInitialWindowBackgroundColor(shouldUseDarkColors);
   const label = shouldUseDarkColors ? "#9ca3af" : "#6b7280";
@@ -411,7 +413,7 @@ function buildConnectingSplashDataUrl(
   const track = shouldUseDarkColors ? "rgba(248,250,252,0.18)" : "rgba(31,41,55,0.18)";
   const message = progress
     ? `Finishing update · step ${progress.current} of ${progress.total}<br><span${progress.long ? "" : ' style="visibility:hidden"'}>This step can take a while.</span>`
-    : "Connecting to WSL…";
+    : idleMessage;
   const html = renderHtml(connectingTemplate, { background, label, accent, track, message });
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
@@ -470,11 +472,8 @@ function getWindowTitleBarOptions(
 ): WindowTitleBarOptions {
   if (platform === "darwin") {
     return {
-      titleBarStyle: "hiddenInset",
-      trafficLightPosition: {
-        x: 16,
-        y: WORKSPACE_TOPBAR_HEIGHT / 2 - MACOS_WINDOW_BUTTON_RADIUS,
-      },
+      // Fork: Forma draws its own window chrome; the native buttons stay hidden.
+      titleBarStyle: "hidden",
     };
   }
 
@@ -607,8 +606,17 @@ export const make = Effect.gen(function* () {
     if (yield* Ref.get(desktopState.quitting)) return Option.none();
     yield* previewManager.getBrowserSession();
     const applicationUrl = getDesktopUrl(environment.isDevelopment);
-    const iconPaths = yield* assets.iconPaths;
-    const iconOption = getIconOption(iconPaths, environment.platform);
+    const storedClientSettings = yield* clientSettings.get.pipe(
+      Effect.orElseSucceed(() => Option.none<ClientSettings>()),
+    );
+    const iconPath = yield* assets.resolveAppIconPath(
+      Option.match(storedClientSettings, {
+        onNone: () => "default" as const,
+        onSome: (settings) => settings.appIcon,
+      }),
+      environment.platform,
+    );
+    const iconOption = getIconOption(iconPath, environment.platform);
     shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
     const persistedSettings = yield* desktopSettings.get;
     const persistedBounds = persistedSettings.mainWindowBounds;
@@ -669,6 +677,7 @@ export const make = Effect.gen(function* () {
     yield* rendererHistory.register(window.webContents, { surface: "main" });
     if (environment.platform === "darwin") {
       window.setAutoHideCursor(false);
+      window.setWindowButtonVisibility(false);
     }
     let boundsPersistFiber: Fiber.Fiber<void, never> | undefined;
     let pendingBoundsPersistFiber: Fiber.Fiber<void, never> | undefined;
@@ -1501,12 +1510,18 @@ export const make = Effect.gen(function* () {
     }
     yield* rendererHistory.register(splash.webContents, { surface: "splash" });
     yield* Ref.set(splashWindowRef, Option.some(splash));
+    // Fork: the splash also covers a slow local start, not only WSL.
+    const splashSettings = yield* desktopSettings.get;
+    const idleMessage =
+      splashSettings.wslOnly === true && splashSettings.wslBackendEnabled === true
+        ? "Connecting to WSL…"
+        : `Starting ${environment.displayName}…`;
     let renderedUrl: string | undefined;
     const progressFiber = runFork(
       Effect.gen(function* () {
         if (splash.isDestroyed() || (yield* Ref.get(desktopState.quitting))) return;
         const progress = yield* Ref.get(desktopState.databaseMigrationProgress);
-        const url = buildConnectingSplashDataUrl(shouldUseDarkColors, progress);
+        const url = buildConnectingSplashDataUrl(shouldUseDarkColors, progress, idleMessage);
         if (url === renderedUrl) return;
         const loaded = yield* Effect.promise(() =>
           splash.loadURL(url).then(

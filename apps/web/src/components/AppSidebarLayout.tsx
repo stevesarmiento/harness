@@ -35,7 +35,7 @@ import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../termina
 import { cn, isMacPlatform } from "../lib/utils";
 import { readPagePanelRef } from "../state/pagePanel";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import { useClientSettings, useEnvironmentIdentificationMode } from "../hooks/useSettings";
+import { useClientSettings } from "../hooks/useSettings";
 import {
   PanelAnimationSuppressionProvider,
   usePanelAnimationSettings,
@@ -48,7 +48,6 @@ import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
-import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
 import {
   clampThreadSidebarWidth,
   resolveInitialThreadSidebarWidth,
@@ -66,6 +65,7 @@ import {
   useSidebar,
   useSidebarVisibility,
 } from "./ui/sidebar";
+import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
@@ -323,6 +323,9 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
   };
 }
 
+// Fork: Forma's sidebar header owns the collapse trigger while the sidebar is
+// open; the layout listens for the toggle shortcut and floats upstream's
+// trigger only while collapsed, so the sidebar can always be reopened.
 function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const gt = useGT();
   const router = useRouter();
@@ -333,8 +336,12 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const { toggleSidebar } = useSidebar();
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const isSidebarVisible = useSidebarVisibility();
-  const environmentIdentificationMode = useEnvironmentIdentificationMode();
-  const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
+  // Fork: Forma's home, settings, and chat headers mount their own reopen button.
+  const onInlineReopenPage = useLocation({
+    select: (location) => location.pathname === "/" || location.pathname.startsWith("/settings"),
+  });
+  const onThreadRoute = useThreadRouteTarget() !== null;
+  const hasInlineReopenButton = onInlineReopenPage || onThreadRoute;
   const shortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
     context: { usagePageOpen },
   });
@@ -403,26 +410,17 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       )}
       data-sidebar-control=""
     >
-      {showSidebar ? (
+      {/* Fork: the element stays mounted for the shell commands; only the
+          trigger hides while the sidebar or an inline reopen button shows. */}
+      {!showSidebar || isSidebarVisible || hasInlineReopenButton ? null : (
         <SharedTooltipTrigger
-          render={
-            <SidebarTrigger
-              variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
-              className={cn(
-                "pointer-events-auto",
-                isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
-              )}
-              aria-label={gt`Toggle main sidebar`}
-            />
-          }
+          render={<SidebarTrigger className="pointer-events-auto" aria-label={gt`Open sidebar`} />}
           label={
-            shortcutLabel
-              ? gt`Toggle main sidebar (${{ shortcut: shortcutLabel }})`
-              : gt`Toggle main sidebar`
+            shortcutLabel ? gt`Open sidebar (${{ shortcut: shortcutLabel }})` : gt`Open sidebar`
           }
           side="bottom"
         />
-      ) : null}
+      )}
     </div>
   );
 }
@@ -487,6 +485,10 @@ export function AppSidebarLayout({
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
       <SidebarProvider
         className="h-dvh! min-h-0!"
+        // Fork: data-shell-theme (not data-sidebar-version) scopes only the chrome
+        // token; the sidebar-version blocks repaint --background/--card and
+        // would blacken the whole content area if placed on the wrapper.
+        data-shell-theme="v2"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
         data-window-fullscreen={isWindowFullscreen ? "" : undefined}
         storageKey="chat_thread_sidebar_open"
@@ -499,6 +501,10 @@ export function AppSidebarLayout({
               side="left"
               collapsible="offcanvas"
               data-app-sidebar=""
+              // Fork: Forma's inset sidebar card and version-scoped theme tokens
+              // (index.css paints the surface and text from data-sidebar-version).
+              data-sidebar-version="v2"
+              variant="inset"
               {...sidebarArea}
               role="navigation"
               aria-label={threadsLabel}

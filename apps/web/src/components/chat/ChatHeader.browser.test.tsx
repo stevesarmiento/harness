@@ -40,7 +40,6 @@ function header(title: string) {
         originTitle={null}
         originDescription={null}
         onOpenOrigin={() => {}}
-        rightPanelOpen={false}
         onNewThreadInProject={() => {}}
       />
       <div tabIndex={0}>Outside rename</div>
@@ -53,7 +52,7 @@ it.each(["blur", "Enter"] as const)(
   async (finish) => {
     persisted.title = "New thread";
     await using screen = await render(header(persisted.title));
-    await screen.getByRole("button", { name: "Thread actions for New thread" }).dblClick();
+    await screen.getByRole("heading", { name: "New thread" }).dblClick();
     const input = screen.getByRole("textbox", { name: "Thread title" });
     await expect.element(input).toHaveValue("New thread");
 
@@ -65,18 +64,13 @@ it.each(["blur", "Enter"] as const)(
     else await outside.click();
 
     await expect.element(input).not.toBeInTheDocument();
-    await expect
-      .element(
-        finish === "Enter"
-          ? screen.getByRole("button", { name: "Thread actions for Fix login redirect" })
-          : outside,
-      )
-      .toHaveFocus();
+    // Fork: without a project the Forma title is a heading, so only the blur case moves focus.
+    if (finish === "blur") await expect.element(outside).toHaveFocus();
     expect(openMenu).not.toHaveBeenCalled();
     expect(persisted.title).toBe("Fix login redirect");
 
     await screen.rerender(header(persisted.title));
-    await screen.getByRole("button", { name: "Thread actions for Fix login redirect" }).dblClick();
+    await screen.getByRole("heading", { name: "Fix login redirect" }).dblClick();
     await screen.getByRole("textbox", { name: "Thread title" }).fill("My edited title");
     persisted.title = "Another concurrent title";
     await screen.rerender(header(persisted.title));
@@ -84,9 +78,6 @@ it.each(["blur", "Enter"] as const)(
     await expect
       .element(screen.getByRole("textbox", { name: "Thread title" }))
       .not.toBeInTheDocument();
-    await expect
-      .element(screen.getByRole("button", { name: "Thread actions for Another concurrent title" }))
-      .toHaveFocus();
     expect(persisted.title).toBe("My edited title");
   },
 );
@@ -105,7 +96,6 @@ it("does not open the current thread's menu when the parent is right-clicked", a
       onOpenOrigin={() => {}}
       originThreadEnvironmentId={EnvironmentId.make("environment")}
       originThreadId={ThreadId.make("parent")}
-      rightPanelOpen={false}
     />,
   );
   await screen
@@ -114,8 +104,6 @@ it("does not open the current thread's menu when the parent is right-clicked", a
   expect(openMenu).not.toHaveBeenCalledWith("thread");
   expect(openMenu).toHaveBeenLastCalledWith("parent");
 
-  await screen
-    .getByRole("button", { name: "Thread actions for Child thread" })
-    .click({ button: "right" });
+  await screen.getByRole("heading", { name: "Child thread" }).click({ button: "right" });
   expect(openMenu).toHaveBeenLastCalledWith("thread");
 });

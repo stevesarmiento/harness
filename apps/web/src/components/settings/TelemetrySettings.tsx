@@ -17,7 +17,6 @@ import { useState, useSyncExternalStore } from "react";
 
 import { useClientSettingsHydrationStatus } from "~/hooks/useSettings";
 import { primaryTelemetryLockAtom, telemetryFleet } from "~/lib/telemetryFleet";
-import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -61,19 +60,6 @@ function useHostNote() {
         return host.status?.paused ? gt`Paused until its login shell answers` : null;
     }
   };
-}
-
-/**
- * What to say when an environment variable or a managed policy holds this device's own computer
- * at Off, such as "Telemetry is off on this computer. Locked by DO_NOT_TRACK."
- */
-export function useTelemetryLockedOffMessage(): string | undefined {
-  const gt = useGT();
-  const note = useHostNote();
-  const lock = useAtomValue(primaryTelemetryLockAtom);
-  return lock?.status.effectiveTier === "off"
-    ? `${gt`Telemetry is off on this computer.`} ${note(lock)}.`
-    : undefined;
 }
 
 function HostList({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHost> }) {
@@ -252,21 +238,8 @@ export function TelemetrySettings() {
     <SettingsRow
       {...setting("telemetry")}
       description={
-        <>
-          {lock !== null
-            ? `${note(lock)}.`
-            : tier === null
-              ? gt`Loading…`
-              : m(TIER_DESCRIPTIONS[tier])}{" "}
-          <a
-            className="underline underline-offset-2 hover:text-foreground"
-            href={PRIVACY_POLICY_URL}
-            target="_blank"
-            rel="noreferrer noopener"
-          >
-            <T>Learn more</T>
-          </a>
-        </>
+        // Fork: no link to T3's privacy policy; Forma's telemetry is opt-in.
+        lock !== null ? `${note(lock)}.` : tier === null ? gt`Loading…` : m(TIER_DESCRIPTIONS[tier])
       }
       control={
         <div className="w-full sm:w-40">

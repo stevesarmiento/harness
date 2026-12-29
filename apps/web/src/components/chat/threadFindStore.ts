@@ -12,7 +12,7 @@ import {
 } from "@t3tools/shared/paletteSearch";
 import { create, useStore } from "zustand";
 import { useOwnerWindow } from "~/lib/ownerWindow";
-import type { ThemeAppearance } from "~/themePalette";
+import type { ThemeAppearance } from "~/formaSyntaxTheme";
 import { rightPanelHostRef } from "../../rightPanelStore";
 import { threadPopoutWindow } from "../../threadPopoutStore";
 import type { ThreadFindPositionReader, ThreadFindStart } from "./threadFind";

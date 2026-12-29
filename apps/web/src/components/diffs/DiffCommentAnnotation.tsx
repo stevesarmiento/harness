@@ -39,6 +39,11 @@ interface DiffCommentAnnotationProps {
   onCancel: () => void;
   onComment: (text: string) => void;
   onDelete?: () => void;
+  /**
+   * Attach the selected lines to the chat composer as a code context chip
+   * (no comment text required). Omitted when no composer is available.
+   */
+  onAddToChat?: (() => void) | undefined;
   placeholder?: string;
   submitLabel?: string;
   /** What `onComment` adds the text to; named in the shortcut hint. */
@@ -61,6 +66,7 @@ export function DiffCommentAnnotation({
   onCancel,
   onComment,
   onDelete,
+  onAddToChat,
   placeholder,
   submitLabel,
   submitTarget = "draft",
@@ -187,6 +193,12 @@ export function DiffCommentAnnotation({
             ? gt`${{ shortcut }} to add to review`
             : gt`${{ shortcut }} to add to draft`}
         </span>
+        {/* Fork: attach the selected lines to the composer without a comment. */}
+        {onAddToChat ? (
+          <Button variant="ghost-muted" size="xs" onClick={onAddToChat}>
+            <T>Add to chat</T>
+          </Button>
+        ) : null}
         {speech ? <TextFieldSpeechControls speech={speech} disabled={pending} /> : null}
         <Button variant="ghost-muted" size="xs" onClick={onCancel}>
           <T>Cancel</T>

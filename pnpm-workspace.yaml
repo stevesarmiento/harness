@@ -1,6 +1,9 @@
 packages:
   - apps/*
-  - apps/mobile-nitro/Modules/*
+  # Fork: the fork connects to the released upstream mobile apps; keep their
+  # source as protocol ground truth without installing the native dependency graphs.
+  - "!apps/mobile"
+  - "!apps/mobile-nitro"
   - evals
   - infra/*
   - oxlint-plugin-t3code
@@ -271,6 +274,10 @@ packageExtensions:
   "react-native-image-viewing@*":
     peerDependencies:
       expo-image: "*"
+
+# Fork: apps/mobile is excluded above, so its React Native patches have no
+# installed target. Keep upstream's patch list verbatim and tolerate those.
+allowUnusedPatches: true
 
 patchedDependencies:
   # Mobile's GB18030 TextDecoder polyfill imports these typings; their unused Node reference would

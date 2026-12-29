@@ -17,7 +17,6 @@ import { useAssetUrls } from "~/assets/assetUrls";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
-import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
@@ -50,7 +49,9 @@ import {
   type TimelineRow,
 } from "./timelineRowContext";
 import { ProviderStartingIcon } from "./ProviderStartingIcon";
-import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
+import { TimelineRowTimestamp } from "./TimelineRowParts";
+// Fork: the working row leads with Forma's pixel-grid loader.
+import { PixelGridLoader } from "../ui/pixel-grid-loader";
 import {
   failedToolIconClassName,
   toolIconAcceptsTint,
@@ -366,12 +367,15 @@ export function WorkDisclosure({
   onToggle,
   agents,
   label,
+  className,
 }: {
   expanded: boolean;
   loading?: boolean;
   onToggle: () => void;
   agents: Extract<TimelineRow, { kind: "turn-fold" }>["agents"];
   label: ReactNode;
+  /** Fork: lets the Forma working row keep its own type scale. */
+  className?: string;
 }) {
   const gt = useGT();
   const count = agents?.running ?? 0;
@@ -383,7 +387,10 @@ export function WorkDisclosure({
       data-scroll-anchor-ignore
       onClick={onToggle}
       aria-busy={loading}
-      className="flex min-w-0 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+      className={cn(
+        "flex min-w-0 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+        className,
+      )}
     >
       <span>
         {label}
@@ -405,7 +412,6 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
     use(TimelineRowActivityCtx);
   const compacting = row.compacting === true || isCompacting;
-  const shimmer = isPreparingWorktree || compacting;
   const label = isPreparingWorktree ? (
     <T>Setting up worktree…</T>
   ) : compacting ? (
@@ -418,29 +424,28 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     <T>Working...</T>
   );
   const agents = row.agents;
+  // Fork: Forma's working row leads with the pixel-grid loader; labels never shimmer.
   return (
-    <div className="border-b border-border/60 pb-2 pt-1 select-none">
+    <div className="py-0.5 pl-1.5 select-none">
       <div
         className={cn(
-          "flex min-w-0 gap-2 text-sm leading-relaxed text-muted-foreground tabular-nums",
-          agents ? "min-h-6 items-center" : "h-6 items-baseline px-1",
+          "text-ui-xs flex min-w-0 items-center gap-2 text-muted-foreground/70 tabular-nums",
+          agents ? "min-h-6" : "h-6",
         )}
       >
+        <span className="inline-flex items-center text-foreground/72 dark:text-foreground/78">
+          <PixelGridLoader variant="chat" />
+        </span>
         {agents ? (
           <WorkDisclosure
             label={label}
             expanded={agents.expanded}
             agents={agents}
             onToggle={() => onToggleWorkGroup(agents.groupId, row.id)}
+            className="text-ui-xs px-0 text-muted-foreground/70"
           />
         ) : (
-          <span
-            ref={shimmer ? observeVisibleAnimation : undefined}
-            className="relative shrink-0 overflow-hidden whitespace-nowrap"
-          >
-            {label}
-            {shimmer ? <ActivityShimmerOverlay>{label}</ActivityShimmerOverlay> : null}
-          </span>
+          <span className="relative shrink-0 overflow-hidden whitespace-nowrap">{label}</span>
         )}
         {backgroundWorktreeSetup ? (
           <BackgroundWorktreeSetupChip snapshot={backgroundWorktreeSetup} />
@@ -517,8 +522,6 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     providerStarting,
   } = use(TimelineRowActivityCtx);
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
-  // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
-  const live = ctx.pendingApprovals.size === 0;
   const label =
     (providerStartingLabel === null ? null : m(providerStartingLabel)) ??
     row.label ??
@@ -538,8 +541,6 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
           />
         )
       }
-      active={live}
-      shimmer={live}
     />
   );
   const { groupId } = row;
@@ -563,8 +564,6 @@ function LiveActivityRow({
   iconNode,
   toolIcon,
   failed = false,
-  active = false,
-  shimmer = false,
 }: {
   label: ReactNode;
   /** The direction of a label the agent wrote. */
@@ -574,16 +573,11 @@ function LiveActivityRow({
   iconNode?: ReactNode;
   toolIcon?: ToolActivityIcon | undefined;
   failed?: boolean;
-  active?: boolean;
-  shimmer?: boolean;
 }) {
-  const animated = active && !failed;
-  const showShimmer = animated && shimmer;
+  // Fork: live labels stay still (no shimmer or shine); the working row's
+  // loader already shows activity.
   return (
-    <div
-      ref={animated ? observeVisibleAnimation : undefined}
-      className="relative min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed"
-    >
+    <div className="relative min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed">
       <LiveActivityContent
         label={label}
         dir={dir}
@@ -592,20 +586,7 @@ function LiveActivityRow({
         toolIcon={toolIcon}
         failed={failed}
         announceFailure={failed}
-        active={animated && !shimmer}
       />
-      {showShimmer ? (
-        <ActivityShimmerOverlay>
-          <LiveActivityContent
-            label={label}
-            dir={dir}
-            iconName={iconName}
-            iconNode={iconNode}
-            toolIcon={toolIcon}
-            highlighted
-          />
-        </ActivityShimmerOverlay>
-      ) : null}
     </div>
   );
 }
@@ -618,7 +599,6 @@ function LiveActivityContent({
   toolIcon,
   failed = false,
   announceFailure = false,
-  active = false,
   highlighted = false,
 }: {
   label: ReactNode;
@@ -628,7 +608,6 @@ function LiveActivityContent({
   toolIcon?: ToolActivityIcon | undefined;
   failed?: boolean;
   announceFailure?: boolean;
-  active?: boolean;
   highlighted?: boolean;
 }) {
   const gt = useGT();
@@ -665,18 +644,8 @@ function LiveActivityContent({
         ) : null
       }
       label={
-        <span
-          className={cn(
-            "block truncate",
-            highlighted && "text-foreground",
-            active && "live-tool-shine relative",
-          )}
-          dir={dir}
-        >
+        <span className={cn("block truncate", highlighted && "text-foreground")} dir={dir}>
           {label}
-          {active ? (
-            <ActivityShimmerOverlay className="truncate">{label}</ActivityShimmerOverlay>
-          ) : null}
         </span>
       }
       trailing={
@@ -792,7 +761,6 @@ export function LiveWorkEntryTimelineRow({
         iconName={workEntryIconName(row.entry)}
         toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
         failed={failed}
-        active={row.active}
       />
     </button>
   );

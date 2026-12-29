@@ -13,6 +13,10 @@ import {
 import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { GitStackedAction, VcsStatusResult } from "@t3tools/contracts/git";
+import type {
+  GitKeybindingCommand,
+  ResolvedKeybindingsConfig,
+} from "@t3tools/contracts/keybindings";
 import {
   SourceControlProviderKind,
   type SourceControlCloneProtocol,
@@ -26,7 +30,16 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { memo, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import {
+  memo,
+  type Ref,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNowSecond } from "../hooks/useNowSecond";
 import { flushSync } from "react-dom";
@@ -85,7 +98,14 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
-import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import {
+  Menu,
+  MenuItem,
+  MenuItemLabel,
+  MenuPopup,
+  MenuShortcut,
+  MenuTrigger,
+} from "~/components/ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { Textarea } from "~/components/ui/textarea";
@@ -141,6 +161,9 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { ChangeBreakdownGrid } from "./pullRequest/ChangeBreakdownGrid";
 import { useOpenLink } from "~/browser/useOpenLink";
+// Fork: git keybindings route through the control's imperative handle.
+import { isGitActionKeybindingCommand } from "~/gitActionCommands";
+import { shortcutLabelForCommand } from "~/keybindings";
 
 /** The folder a Git actions control acts on: a thread's own folder or a tracked repository. */
 export interface GitActionsTarget {
@@ -162,7 +185,19 @@ interface GitActionsViewProps {
   showActions?: boolean;
   showChanges?: boolean;
   onOpenChanges?: () => void;
+  // Fork: Forma's compact header actions menu hosts the git items inline ("menu-items"),
+  // shows their shortcuts, and drives git keybindings through the imperative handle.
+  renderMode?: "split-button" | "menu-items";
+  keybindings?: ResolvedKeybindingsConfig;
+  ref?: Ref<GitActionsControlHandle> | undefined;
   workspaceMutationId?: string | null;
+}
+
+// Fork: imperative surface for the host (chat view keybindings, header menu open).
+export interface GitActionsControlHandle {
+  readonly runKeybindingCommand: (command: GitKeybindingCommand) => boolean;
+  /** Request a fresh working-tree status (e.g. when a host menu opens). */
+  readonly refreshStatus: () => void;
 }
 
 interface GitActionsControlProps extends GitActionsViewProps {
@@ -1031,6 +1066,9 @@ function CheckoutGitActionsControl({
   showActions = true,
   showChanges = true,
   onOpenChanges,
+  renderMode = "split-button",
+  keybindings,
+  ref,
   workspaceMutationId = null,
 }: GitActionsControlProps) {
   const gt = useGT();
@@ -1602,6 +1640,40 @@ function CheckoutGitActionsControl({
       );
     })();
   };
+
+  // Fork: git keybindings (commit/push/PR/publish/init) run through the same paths as the menu.
+  const runKeybindingCommand = (command: GitKeybindingCommand): boolean => {
+    if (!gitCwd || !canWriteSourceControl || !isGitActionKeybindingCommand(command)) return false;
+    if (command === "git.init") {
+      if (isRepo || initAction.isPending) return false;
+      initializeGit();
+      return true;
+    }
+    if (!isRepo) return false;
+    if (command === "git.publish") {
+      if (!canPublishRepository || isGitActionRunning) return false;
+      setIsPublishDialogOpen(true);
+      return true;
+    }
+    const targetId = command === "git.commit" ? "commit" : command === "git.push" ? "push" : "pr";
+    const targetMenuItem = gitActionMenuItems.find((item) => item.id === targetId);
+    if (!targetMenuItem || targetMenuItem.disabled) return false;
+    openDialogForMenuItem(targetMenuItem);
+    return true;
+  };
+
+  useImperativeHandle(ref, () => ({
+    runKeybindingCommand,
+    refreshStatus: () => {
+      requestVcsStatusRefresh(refreshVcsStatus, activeEnvironmentId, gitCwd);
+    },
+  }));
+
+  const shortcutLabel = (command: GitKeybindingCommand) => {
+    const label = keybindings ? shortcutLabelForCommand(keybindings, command) : null;
+    return label ? <MenuShortcut>{label}</MenuShortcut> : null;
+  };
+
   const gitItems = (
     <>
       {gitActionMenuItems.map((item) => {
@@ -1614,6 +1686,10 @@ function CheckoutGitActionsControl({
           },
           messages,
         );
+        // Fork: shortcut hints on the git items.
+        const itemShortcut = shortcutLabel(
+          item.id === "commit" ? "git.commit" : item.id === "push" ? "git.push" : "git.pr",
+        );
         if (item.disabled && disabledReason) {
           return (
             <Popover key={`${item.id}-${item.label}`}>
@@ -1625,6 +1701,7 @@ function CheckoutGitActionsControl({
                 <MenuItem className="w-full" disabled>
                   <GitActionItemIcon icon={item.icon} SourceControlIcon={SourceControlIcon} />
                   <MenuItemLabel>{item.label}</MenuItemLabel>
+                  {itemShortcut}
                 </MenuItem>
               </PopoverTrigger>
               <PopoverPopup tooltipStyle side="left" align="center">
@@ -1644,6 +1721,7 @@ function CheckoutGitActionsControl({
           >
             <GitActionItemIcon icon={item.icon} SourceControlIcon={SourceControlIcon} />
             <MenuItemLabel>{item.label}</MenuItemLabel>
+            {itemShortcut}
           </MenuItem>
         );
       })}
@@ -1658,6 +1736,7 @@ function CheckoutGitActionsControl({
           <MenuItemLabel>
             <T>Publish repository...</T>
           </MenuItemLabel>
+          {shortcutLabel("git.publish")}
         </MenuItem>
       ) : null}
       {isDetachedHead && (
@@ -1685,7 +1764,20 @@ function CheckoutGitActionsControl({
 
   return (
     <>
-      {!showActions ? null : !isRepo ? (
+      {renderMode === "menu-items" ? (
+        // Fork: flat items for Forma's compact header actions menu.
+        !isRepo ? (
+          <MenuItem disabled={initAction.isPending} onClick={initializeGit}>
+            <GitBranchPlusIcon aria-hidden />
+            <MenuItemLabel>
+              {initAction.isPending ? <T>Initializing...</T> : <T>Initialize Git</T>}
+            </MenuItemLabel>
+            {shortcutLabel("git.init")}
+          </MenuItem>
+        ) : (
+          gitItems
+        )
+      ) : !showActions ? null : !isRepo ? (
         <ThreadDetailsControl
           size="xs"
           variant="ghost"

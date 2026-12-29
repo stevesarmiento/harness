@@ -4,7 +4,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { part, plural, T, useGT } from "gt-react";
-import { CheckIcon, FolderIcon, FolderPlusIcon, ListFilterIcon, SettingsIcon } from "lucide-react";
+import { CheckIcon, FolderIcon, FolderPlusIcon } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -21,9 +21,12 @@ import { shortcutLabelForCommand } from "~/keybindings";
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
 import { textDirection } from "~/textDirection";
 import { SidebarEnvironmentFilter } from "./SidebarEnvironmentFilter";
+// Fork: Forma's filter and settings marks.
+import { SettingsHexIcon, SidebarFilterIcon } from "../icons/custom";
 import { ProjectRowActions } from "../ProjectComboboxRow";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { cn } from "~/lib/utils";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
 import { ADD_PROJECT_SCOPE_ITEM_VALUE, reduceSidebarProjectScopeMenuState } from "../Sidebar.logic";
 import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedComboboxList";
@@ -66,6 +69,8 @@ function ProjectScopeRowIcon(props: {
 
 export interface SidebarProjectScopeMenuProps {
   readonly triggerRef: RefObject<HTMLButtonElement | null>;
+  /** Fork: the header's label row; the popup anchors to it rather than to the small trigger. */
+  readonly anchor?: RefObject<HTMLElement | null> | undefined;
   readonly environments: readonly { environmentId: EnvironmentId; label: string }[];
   readonly excludedEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly onChangeEnvironmentFilter: (next: ReadonlySet<EnvironmentId>) => void;
@@ -88,6 +93,7 @@ export interface SidebarProjectScopeMenuProps {
  */
 export function SidebarProjectScopeMenu({
   triggerRef,
+  anchor,
   environments,
   excludedEnvironmentIds,
   onChangeEnvironmentFilter,
@@ -281,37 +287,11 @@ export function SidebarProjectScopeMenu({
           />
         }
       >
-        {scopedProjectGroups.length > 1 ? (
-          <span className="flex shrink-0">
-            {scopedProjectGroups.slice(0, 2).map((project, index) => (
-              <span
-                key={project.projectKey}
-                className={
-                  index === 0 ? "flex" : "-ml-1 flex rounded-[25%] bg-sidebar ring-2 ring-sidebar"
-                }
-              >
-                <ProjectFavicon
-                  project={project}
-                  fallbackProjects={groupIconFallbacks(project.memberProjects, project)}
-                  className="size-3.5"
-                />
-              </span>
-            ))}
-          </span>
-        ) : scopedProjectGroups[0] ? (
-          <span className="flex shrink-0">
-            <ProjectFavicon
-              project={scopedProjectGroups[0]}
-              fallbackProjects={groupIconFallbacks(
-                scopedProjectGroups[0].memberProjects,
-                scopedProjectGroups[0],
-              )}
-              className="size-4"
-            />
-          </span>
-        ) : (
-          <ListFilterIcon className="size-4" />
-        )}
+        {/* Fork: Forma's filter mark; the label row beside it names the
+            scoped projects, so no favicon swap. */}
+        <SidebarFilterIcon
+          className={cn("size-3.5", scopedProjectGroups.length > 0 && "text-foreground")}
+        />
         {filtered ? (
           <span
             aria-hidden
@@ -324,8 +304,14 @@ export function SidebarProjectScopeMenu({
         maxHeight={showEnvironmentFilter ? "available" : "default"}
         aria-label={gt`Projects`}
         align="start"
+        anchor={anchor}
         collisionAvoidance={{ side: "flip", align: "shift" }}
-        className="w-[min(18rem,var(--available-width))] overflow-hidden"
+        className={cn(
+          "overflow-hidden",
+          anchor
+            ? "max-w-[min(18rem,var(--available-width))]"
+            : "w-[min(18rem,var(--available-width))]",
+        )}
         finalFocus={(closeType) => closeType === "keyboard"}
         render={<TooltipScrollDismissArea holdPositionOnExit />}
       >
@@ -469,7 +455,7 @@ export function SidebarProjectScopeMenu({
                           handleProjectSettings(event, project);
                         }}
                       >
-                        <SettingsIcon className="size-3.5" />
+                        <SettingsHexIcon className="size-3.5" />
                       </Button>
                     }
                   />

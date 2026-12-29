@@ -14,7 +14,8 @@ function prereleaseVersion({ channel, desktopVersion, date, runNumber, sha }) {
     release_channel: channel,
     version,
     tag: `v${version}`,
-    name: `T3 Code ${PRERELEASE_LABELS[channel]} ${version} (${sha.slice(0, 12)})`,
+    // Fork: Forma release names.
+    name: `Forma ${PRERELEASE_LABELS[channel]} ${version} (${sha.slice(0, 12)})`,
     cli_dist_tag: channel === "nightly" ? "nightly" : "",
     is_prerelease: true,
     make_latest: false,

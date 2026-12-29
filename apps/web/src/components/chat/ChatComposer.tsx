@@ -62,6 +62,8 @@ import type {
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { EnvironmentRequestInvalidError } from "@t3tools/contracts/environmentHttp";
+// Fork: project-local agents and the Build/Plan interaction mode.
+import type { ServerLocalAgentInventory } from "@t3tools/contracts/localAgents";
 import {
   type PreviewAnnotationPayload,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
@@ -71,7 +73,7 @@ import { clampManagedRuntimeMode } from "@t3tools/contracts/managedPolicy";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import type {
@@ -170,7 +172,6 @@ import {
   useComposerThreadDraft,
 } from "../../composerDraftStore";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
-import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
@@ -182,8 +183,17 @@ import {
 } from "./composerContextUndo";
 import { ComposerBanner } from "./ComposerBanner";
 import { ReadAloudBar } from "./ReadAloudBar";
-import { composerMainSurfaceClassName } from "./ComposerSurface";
+import { composerMainSurfaceClassName, useComposerMetaSlotElement } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
+// Fork: Forma composer pieces (add-actions menu, mode pill, meta-row access mode).
+import { ComposerAddActionsMenu } from "./ComposerAddActionsMenu";
+import { ComposerInteractionModePill } from "./ComposerInteractionModePill";
+import { ComposerRuntimeModeControl } from "./ComposerRuntimeModeControl";
+import { ComposerControlSeparator } from "./ComposerControl";
+import { ContextWindowMeter } from "./ContextWindowMeter";
+import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import { MenuCreateHandle } from "../ui/menu";
+import { Separator } from "../ui/separator";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
 import {
   attachmentsToReleaseOnUploadCapabilityLoss,
@@ -283,7 +293,6 @@ import {
   composerSuggestionOptionId,
 } from "./ComposerCommandMenu";
 import {
-  ComposerAttachButton,
   ComposerAttachInput,
   ComposerAttachmentFileList,
   ComposerAttachmentMediaRow,
@@ -324,6 +333,10 @@ import { observeResize } from "~/lib/observeResize";
 
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
+// Fork: project-local agent skills and commands.
+import { expandProjectLocalAgentsPrompt } from "../../localAgentPrompting";
+import { useEnvironmentQuery } from "~/state/query";
+import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 
 import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
@@ -429,6 +442,8 @@ function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
   return armed;
 }
 
+const EMPTY_LOCAL_AGENT_INVENTORY: ServerLocalAgentInventory = { skills: [], commands: [] };
+
 export interface ChatComposerHandle {
   focusAtEnd: () => void;
   focusAt: (cursor: number) => void;
@@ -518,6 +533,11 @@ export interface ChatComposerHandle {
     shownPendingApprovalIds: ReadonlyArray<RuntimeRequestId>;
   };
   validateProviderInput: (providerInput: string) => boolean;
+  /**
+   * Fork: expand project-local agent skills (`$name`) and commands (`/name`)
+   * into the outgoing text. Resolves null after reporting a load failure.
+   */
+  expandLocalAgentPrompt: (text: string) => Promise<string | null>;
   setMultipleModelSelections: (selections: ReadonlyArray<ModelSelection>) => void;
 }
 
@@ -582,6 +602,8 @@ export interface ChatComposerProps {
 
   runtimeMode: RuntimeMode;
   defaultRuntimeMode?: RuntimeMode;
+  /** Fork: the Build/Plan pill drives the draft's interaction mode. */
+  interactionMode: ProviderInteractionMode;
 
   lockedProvider: ProviderDriverKind | null;
   providerStatuses: ServerProvider[];
@@ -594,6 +616,9 @@ export interface ChatComposerProps {
 
   compactThreadUnavailable: boolean;
   compactDisabled: boolean;
+  /** Fork: Forma's meta-row context meter and its compaction state. */
+  compactDisabledReason: string | null;
+  activeContextWindow: ContextWindowSnapshot | null;
 
   resolvedTheme: "light" | "dark";
   settings: UnifiedSettings;
@@ -674,6 +699,7 @@ export interface ChatComposerProps {
   onOpenProviderSetup: (instanceId: ProviderInstanceId) => void;
   getModelDisabledReason: (instanceId: ProviderInstanceId, model: string) => string | null;
   handleRuntimeModeChange: (mode: RuntimeMode) => void;
+  handleInteractionModeChange: (mode: ProviderInteractionMode) => void;
 
   focusComposer: () => void;
   scheduleComposerFocus: () => void;
@@ -795,6 +821,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activePendingIsResponding: incomingPendingIsResponding,
     respondingRequestIds,
     runtimeMode,
+    interactionMode: requestedInteractionMode,
     lockedProvider,
     providerStatuses,
     providerCatalogKnown,
@@ -805,6 +832,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectName,
     compactThreadUnavailable,
     compactDisabled,
+    compactDisabledReason,
+    activeContextWindow,
     resolvedTheme,
     settings,
     keybindings,
@@ -839,6 +868,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onOpenProviderSetup,
     getModelDisabledReason,
     handleRuntimeModeChange,
+    handleInteractionModeChange,
     focusComposer,
     scheduleComposerFocus,
     setThreadError,
@@ -863,6 +893,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     supportsQuestionAttachments,
   });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  // Fork: Forma's meta row hosts the access mode and context meter when mounted.
+  const composerMetaSlotElement = useComposerMetaSlotElement();
+  // Fork: project-local agent skills and commands join the composer menus.
+  const localAgentInventoryQuery = useEnvironmentQuery(
+    gitCwd === null
+      ? null
+      : projectEnvironment.localAgentInventory({ environmentId, input: { cwd: gitCwd } }),
+  );
+  const localAgentInventory = localAgentInventoryQuery.data ?? EMPTY_LOCAL_AGENT_INVENTORY;
+  const loadLocalAgentInventory = useAtomQueryRunner(projectEnvironment.localAgentInventory, {
+    label: "load project-local agents",
+    reportFailure: false,
+    reportDefect: true,
+  });
+  const readLocalAgentFile = useAtomQueryRunner(projectEnvironment.readFile, {
+    label: "read project-local agent file",
+    reportFailure: false,
+    reportDefect: true,
+  });
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const {
     heldRequestIds,
@@ -1392,6 +1441,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         (multipleModelSelections === null ? providerSendBlockReason : null)));
   const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
+  // Fork: the Build/Plan pill follows the provider's interaction-mode support.
+  const planModeUiEnabled =
+    selectedProviderStatus !== null && selectedProviderStatus.showInteractionModeToggle !== false;
+  const interactionMode: ProviderInteractionMode = planModeUiEnabled
+    ? requestedInteractionMode
+    : "default";
+  const compactCommandAvailable =
+    selectedProviderStatus?.slashCommands.some((command) => command.name === "compact") ?? false;
+  const resolvedCompactDisabledReason =
+    compactDisabledReason ?? (noProviderAvailable ? gt`Compacting is unavailable right now` : null);
   const selectedProviderSkills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SKILLS;
@@ -1464,6 +1523,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   const [isDragOverComposer, setIsDragOverComposer] = useState(false);
   const [isComposerPrimaryActionsCompact, setIsComposerPrimaryActionsCompact] = useState(false);
+  // Fork: a compact footer hides the Build/Plan pill; the add-actions menu still offers the mode.
+  const [isComposerFooterCompact, setIsComposerFooterCompact] = useState(false);
+  // Fork: the mode pill opens Forma's add-actions menu from outside its trigger.
+  const [composerAddActionsMenuHandle] = useState(() =>
+    MenuCreateHandle<ProviderInteractionMode>(),
+  );
+  const composerAddActionsTriggerId = useId();
   const [modelPickerOpen] = useState(() => createStore(() => false));
   const isMobileViewport = useMediaQuery("max-sm");
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
@@ -1616,6 +1682,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         : selectedProviderSkills,
     selectedProviderSlashCommands,
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
+    localAgentInventory,
+    localAgentInventoryPending: localAgentInventoryQuery.isPending,
     workspaceSkillsScanning,
     questionAttachmentTarget,
     modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
@@ -2048,9 +2116,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const measureCompactLayouts = () => {
       const composerFormWidth = composerForm.clientWidth;
       const options = { hasWideActions: composerFooterHasWideActions };
+      const footerCompact = shouldUseCompactComposerFooter(composerFormWidth, options);
+      setIsComposerFooterCompact(footerCompact);
       setIsComposerPrimaryActionsCompact(
-        shouldUseCompactComposerFooter(composerFormWidth, options) &&
-          shouldUseCompactComposerPrimaryActions(composerFormWidth, options),
+        footerCompact && shouldUseCompactComposerPrimaryActions(composerFormWidth, options),
       );
     };
 
@@ -2803,8 +2872,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       return;
     }
-    if (item.type === "provider-slash-command") {
+    // Fork: project-local commands insert like provider commands.
+    if (item.type === "provider-slash-command" || item.type === "local-slash-command") {
       if (
+        item.type === "provider-slash-command" &&
         item.command.name === USAGE_LIMITS_COMMAND.name &&
         onUsageLimitsCommand &&
         !composerDraftHasNonPromptContent(getComposerDraft(composerDraftTarget))
@@ -2833,7 +2904,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       return;
     }
-    if (item.type === "skill") {
+    if (item.type === "skill" || item.type === "local-skill") {
       if (snapshot.value[trigger.rangeStart] === ":") {
         if (!environmentId || !gitCwd) return;
         const workKey = attachmentTargetKey;
@@ -3437,7 +3508,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     stashQueue,
     isStashMenuOpen,
     closeStashMenu,
-    stashPulseKey,
     restoreStashEntryStable,
     deleteStashEntryStable,
     toggleStashMenuStable,
@@ -3540,7 +3610,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         handleRuntimeModeChange={handleRuntimeModeChange}
         composerControlsCollapsed={composerControlsCollapsed}
         effortDisplay={settings.effortDisplay}
-        permissionsShownInStrip={props.permissionsShownInStrip}
+        // Fork: Forma's meta row names the access mode, so the footer chip stays hidden.
+        permissionsShownInStrip={props.permissionsShownInStrip || composerMetaSlotElement !== null}
         composerControlsHidden={composerMenusClosed}
         restingHiddenBlockCount={restingHiddenBlockCount}
         iconOnlyBlockCount={iconOnlyBlockCount}
@@ -4660,6 +4731,43 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const openModelPickerStable = useStableCallback(openModelPicker);
 
+  // Fork: project-local agent prompts expand at send time, reading the agent
+  // files through the projects.readFile RPC.
+  const expandLocalAgentPrompt = async (text: string): Promise<string | null> => {
+    if (gitCwd === null) return text;
+    let inventory = localAgentInventoryQuery.data;
+    if (inventory === null) {
+      const result = await loadLocalAgentInventory({ environmentId, input: { cwd: gitCwd } });
+      inventory = result._tag === "Success" ? result.value : EMPTY_LOCAL_AGENT_INVENTORY;
+    }
+    if (inventory.skills.length === 0 && inventory.commands.length === 0) return text;
+    try {
+      return await expandProjectLocalAgentsPrompt({
+        cwd: gitCwd,
+        prompt: text,
+        inventory,
+        readFileContents: async (relativePath) => {
+          const result = await readLocalAgentFile({
+            environmentId,
+            input: { cwd: gitCwd, relativePath },
+          });
+          if (result._tag !== "Success") {
+            throw new Error(`Could not read ${relativePath}.`);
+          }
+          return result.value.contents;
+        },
+      });
+    } catch (cause) {
+      toastManager.add({
+        type: "error",
+        title: gt`Project command could not be loaded`,
+        description:
+          cause instanceof Error ? cause.message : gt`The project-local agent file is invalid.`,
+      });
+      return null;
+    }
+  };
+  const expandLocalAgentPromptStable = useStableCallback(expandLocalAgentPrompt);
   const composerBelongsToThread = (threadRef: ScopedThreadRef) =>
     threadRef.environmentId === environmentId && threadRef.threadId === activeThreadId;
 
@@ -4968,9 +5076,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         );
         return validationMessage === null;
       },
+      expandLocalAgentPrompt: expandLocalAgentPromptStable,
     }),
     [
       activeThread,
+      expandLocalAgentPromptStable,
       activeThreadId,
       addComposerAttachments,
       stageComposerAttachments,
@@ -5077,16 +5187,57 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onRemoveFile={removeComposerFileFromDraft}
       />
     ) : null;
-  const composerAttachButton =
-    showComposerAttachAction && !speechInput.freezesEditor ? (
-      <ComposerAttachButton
-        onOpenPicker={() => composerAttachInputRef.current?.click()}
-        onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
-        onAddSecret={
-          canStorePastedSecrets && !requiresSelections ? () => openAddSecret() : undefined
+  // Fork: Forma leads the footer with its add-actions menu (attach, folder, secret, skills, stash)
+  // and mode pill; upstream's paperclip button is folded into that menu.
+  const composerAttachAvailable = showComposerAttachAction && !speechInput.freezesEditor;
+  const toggleComposerAddActionsMenu = () => {
+    if (composerAddActionsMenuHandle.isOpen) {
+      composerAddActionsMenuHandle.close();
+      return;
+    }
+    composerAddActionsMenuHandle.open(composerAddActionsTriggerId);
+  };
+  // Stable, so a typed character does not rebuild the leading actions.
+  const openComposerSkillPicker = useStableCallback(() => {
+    const snapshot = readComposerSnapshot();
+    const previousCharacter = snapshot.value[snapshot.expandedCursor - 1] ?? "";
+    const trigger = previousCharacter.length > 0 && !/\s/.test(previousCharacter) ? " $" : "$";
+    applyPromptReplacement(snapshot.expandedCursor, snapshot.expandedCursor, trigger);
+  });
+  const composerLeadingActions = showProviderUnavailable ? null : (
+    <>
+      <ComposerAddActionsMenu
+        menuHandle={composerAddActionsMenuHandle}
+        triggerId={composerAddActionsTriggerId}
+        interactionMode={interactionMode}
+        showInteractionModeActions={planModeUiEnabled}
+        imageDisabled={!composerAttachAvailable}
+        skillDisabled={
+          selectedProviderSkills.length === 0 && localAgentInventory.skills.length === 0
         }
+        stashCount={stashQueue.length}
+        onSelectMode={handleInteractionModeChange}
+        onSelectImage={() => composerAttachInputRef.current?.click()}
+        onSelectFolder={
+          composerAttachAvailable && canPickLocalFolder ? pickComposerFolderStable : undefined
+        }
+        onAddSecret={
+          composerAttachAvailable && canStorePastedSecrets && !requiresSelections
+            ? () => openAddSecret()
+            : undefined
+        }
+        onSelectSkill={openComposerSkillPicker}
+        onOpenStash={toggleStashMenuStable}
       />
-    ) : null;
+      {planModeUiEnabled && !isComposerFooterCompact ? (
+        <ComposerInteractionModePill
+          interactionMode={interactionMode}
+          onClick={toggleComposerAddActionsMenu}
+        />
+      ) : null}
+      <ComposerControlSeparator size="sm" />
+    </>
+  );
   // Resolved outside the footer's JSX: inline, the prompt becomes a dependency of the whole footer and every typed character rebuilds it.
   const alternateSendShortcutLabel = shortcutLabelForCommand(
     keybindings,
@@ -5170,6 +5321,35 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       data-chat-composer-form="true"
       {...threadContextDropTargetProps()}
     >
+      {/* Fork: Forma's meta row under the composer carries the access mode and context meter. */}
+      {composerMetaSlotElement
+        ? createPortal(
+            <>
+              {props.permissionsShownInStrip ? null : (
+                <ComposerRuntimeModeControl
+                  runtimeMode={compatibleRuntimeMode}
+                  options={compatibleRuntimeModeOptions}
+                  onRuntimeModeChange={handleRuntimeModeChange}
+                />
+              )}
+              {activeContextWindow ? (
+                <>
+                  {props.permissionsShownInStrip ? null : (
+                    <Separator orientation="vertical" className="mx-0.5 h-3.5!" />
+                  )}
+                  <ContextWindowMeter
+                    usage={activeContextWindow}
+                    variant="labeled"
+                    onCompact={compactCommandAvailable ? compactThreadContextStable : undefined}
+                    compactDisabled={compactDisabled || noProviderAvailable || isSendBusy}
+                    compactDisabledReason={resolvedCompactDisabledReason}
+                  />
+                </>
+              ) : null}
+            </>,
+            composerMetaSlotElement,
+          )
+        : null}
       {dictationPill === null || composerSuggestionsVisible ? null : dictationPillHost ? (
         createPortal(dictationPill, dictationPillHost)
       ) : (
@@ -5207,12 +5387,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             </ComposerBanner.Attachment>
           ) : null}
         </ComposerBanner.Column>
-        <ComposerStashBadge
-          count={stashQueue.length}
-          menuOpen={isStashMenuOpen}
-          pulseKey={stashPulseKey}
-          onToggleMenu={toggleStashMenuStable}
-        />
+        {/* Fork: stashed prompts open from the composer's add-actions menu instead of a badge. */}
       </ComposerBanner.Dock>
       {showComposerAttachAction && !speechInput.freezesEditor ? (
         <ComposerAttachInput
@@ -5232,9 +5407,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             data-chat-composer-surface="true"
             data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
             className={cn(
-              "rounded-2xl transition-[background-color] duration-200",
-              "in-data-[thread-context-over]:bg-accent/45 in-data-[thread-context-over]:ring-1 in-data-[thread-context-over]:ring-inset in-data-[thread-context-over]:ring-primary/70",
-              isDragOverComposer ? "bg-accent/45 ring-1 ring-inset ring-primary/70" : null,
+              // Fork: Forma's opaque composer surface (see `.chat-composer-surface`).
+              "chat-composer-surface border backdrop-blur-md transition-[background-color,border-color,box-shadow] duration-(--motion-duration-ui) ease-(--motion-ease-out) motion-reduce:transition-none",
+              "in-data-[thread-context-over]:border-primary/70! in-data-[thread-context-over]:bg-accent/30!",
+              isDragOverComposer ? "border-primary/70! bg-accent/30!" : null,
               projectSelectionRequired ? "opacity-75" : null,
               composerProviderState.composerSurfaceClassName,
             )}
@@ -5382,6 +5558,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   resolvedTheme={resolvedTheme}
                   isLoading={isComposerMenuLoading}
                   triggerKind={composerTriggerKind}
+                  // Fork: an empty / or $ query groups project-local entries apart.
+                  groupSections={
+                    (composerTrigger?.kind === "slash-command" ||
+                      composerTrigger?.kind === "skill") &&
+                    composerTrigger.query.trim().length === 0
+                  }
                   emptyStateText={composerMenuEmptyState}
                   activeItemId={activeComposerMenuItem?.id ?? null}
                   onHighlightedItemChange={onComposerMenuItemHighlightedStable}
@@ -5554,6 +5736,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               message={providerInputSubmissionError?.message ?? composerSubmissionError}
             />
 
+            {/* Fork: Forma's hairline between the prompt and its footer. */}
+            {isComposerCollapsedMobile ? null : (
+              <div
+                aria-hidden
+                className="chat-composer-footer-separator pointer-events-none w-full shrink-0"
+                data-chat-composer-footer-separator
+              />
+            )}
+
             {isComposerCollapsedMobile &&
             speechInput.state.phase === "idle" &&
             // A model download reports in this footer, and its failure opens the setup dialog from it.
@@ -5561,44 +5752,53 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             !speechInput.setup.open ? null : (
               <div
                 data-chat-composer-footer="true"
+                data-chat-composer-footer-compact={isComposerFooterCompact ? "true" : "false"}
                 className={cn(
-                  "flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
-                  pendingUserInputs.length > 0 && "pt-2",
+                  // Fork: Forma's footer spacing; `relative` anchors the floating speech notice.
+                  "relative flex min-w-0 flex-nowrap items-center justify-between overflow-visible px-2.5 pt-2.5 pb-2.5 sm:px-3 sm:pt-3 sm:pb-3",
+                  isComposerFooterCompact ? "gap-1.5" : "gap-2 sm:gap-0",
                   showMobilePendingAnswerActions &&
                     keys.length === 0 &&
                     speechInput.state.phase === "idle" &&
                     "hidden sm:flex",
                 )}
               >
-                {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
-                {keys.length > 0 ? (
-                  <Button
-                    type="button"
-                    size="xs"
-                    disabled={duplicateNames || !canStorePastedSecrets || savingKeys}
-                    onClick={() => secureKeysStable()}
+                {/* Fork: Forma leads the footer with the add-actions menu and mode pill. */}
+                <div
+                  data-chat-composer-footer-leading="true"
+                  className="-m-1 flex min-w-0 flex-1 items-center gap-1 p-1"
+                >
+                  {composerLeadingActions}
+                  <div
+                    ref={attachExpandedComposerControls}
+                    data-chat-composer-controls="footer"
+                    data-chat-composer-footer-controls="true"
+                    className="relative -m-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                   >
-                    {keys.length === 1
-                      ? gt`Secure key`
-                      : gt`Secure all (${{ count: keys.length }})`}
-                  </Button>
-                ) : null}
+                    {composerControls}
+                  </div>
+                </div>
+
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"
                   data-chat-composer-primary-actions-compact={
                     isComposerPrimaryActionsCompact ? "true" : "false"
                   }
-                  className="relative flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2"
+                  className="flex shrink-0 flex-nowrap items-center justify-end gap-2"
                 >
-                  <div
-                    ref={attachExpandedComposerControls}
-                    data-chat-composer-controls="footer"
-                    data-chat-composer-footer-controls="true"
-                    className={cn("relative flex min-w-0 flex-1 items-center justify-end gap-0.5")}
-                  >
-                    {composerControls}
-                  </div>
+                  {keys.length > 0 ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      disabled={duplicateNames || !canStorePastedSecrets || savingKeys}
+                      onClick={() => secureKeysStable()}
+                    >
+                      {keys.length === 1
+                        ? gt`Secure key`
+                        : gt`Secure all (${{ count: keys.length }})`}
+                    </Button>
+                  ) : null}
                   <ComposerFooterPrimaryActions
                     // Stop state belongs to one thread; the composer stays mounted across threads.
                     key={`${environmentId}:${activeThreadId ?? "new"}`}

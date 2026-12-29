@@ -908,4 +908,171 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
   });
+
+  // Fork: Forma workspace entry mutations (Files panel create/rename/delete).
+  describe("directory and entry mutations", () => {
+    it.effect("creates and renames workspace entries", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+
+        const created = yield* workspaceFileSystem.createDirectory({
+          cwd,
+          relativePath: "src/components",
+        });
+        expect(created).toEqual({ relativePath: "src/components" });
+
+        yield* writeTextFile(cwd, "src/components/a.ts", "export const a = true;\n");
+        const renamed = yield* workspaceFileSystem.renameEntry({
+          cwd,
+          fromRelativePath: "src/components/a.ts",
+          toRelativePath: "src/components/b.ts",
+        });
+        expect(renamed).toEqual({
+          fromRelativePath: "src/components/a.ts",
+          toRelativePath: "src/components/b.ts",
+          kind: "file",
+        });
+        expect(
+          yield* fileSystem
+            .readFileString(path.join(cwd, "src", "components", "b.ts"))
+            .pipe(Effect.orDie),
+        ).toBe("export const a = true;\n");
+      }),
+    );
+
+    it.effect("rejects rename destination conflicts", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "src/a.ts", "export const a = true;\n");
+        yield* writeTextFile(cwd, "src/b.ts", "export const b = true;\n");
+
+        const error = yield* workspaceFileSystem
+          .renameEntry({
+            cwd,
+            fromRelativePath: "src/a.ts",
+            toRelativePath: "src/b.ts",
+          })
+          .pipe(Effect.flip);
+
+        expect(error._tag).toBe("ProjectRenameEntryError");
+      }),
+    );
+
+    it.effect("deletes files and directories", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "src/components/button.tsx", "export const Button = true;\n");
+
+        const deletedFile = yield* workspaceFileSystem.deleteEntry({
+          cwd,
+          relativePath: "src/components/button.tsx",
+          recursive: false,
+        });
+        expect(deletedFile).toEqual({
+          relativePath: "src/components/button.tsx",
+          kind: "file",
+        });
+
+        const deletedDirectory = yield* workspaceFileSystem.deleteEntry({
+          cwd,
+          relativePath: "src/components",
+          recursive: true,
+        });
+        expect(deletedDirectory).toEqual({
+          relativePath: "src/components",
+          kind: "directory",
+        });
+        expect(
+          yield* fileSystem
+            .stat(path.join(cwd, "src", "components"))
+            .pipe(Effect.orElseSucceed(() => null)),
+        ).toBeNull();
+      }),
+    );
+
+    it.effect("rejects mutation paths outside the workspace root", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const cwd = yield* makeTempDir;
+
+        const createError = yield* workspaceFileSystem
+          .createDirectory({ cwd, relativePath: "../escape" })
+          .pipe(Effect.flip);
+        expect(createError.message).toContain(
+          "Workspace file path must be relative to the project root",
+        );
+
+        const renameError = yield* workspaceFileSystem
+          .renameEntry({
+            cwd,
+            fromRelativePath: "../escape",
+            toRelativePath: "src/ok",
+          })
+          .pipe(Effect.flip);
+        expect(renameError.message).toContain(
+          "Workspace file path must be relative to the project root",
+        );
+
+        const deleteError = yield* workspaceFileSystem
+          .deleteEntry({ cwd, relativePath: "../escape", recursive: true })
+          .pipe(Effect.flip);
+        expect(deleteError.message).toContain(
+          "Workspace file path must be relative to the project root",
+        );
+      }),
+    );
+
+    it.effect("rejects deleting through a directory symlink that escapes the root", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const outsideDir = yield* makeTempDir;
+        yield* writeTextFile(outsideDir, "keep/precious.txt", "outside\n");
+        yield* fileSystem.symlink(path.join(outsideDir, "keep"), path.join(cwd, "linked-dir"));
+
+        const error = yield* workspaceFileSystem
+          .deleteEntry({ cwd, relativePath: "linked-dir", recursive: true })
+          .pipe(Effect.flip);
+        expect(error._tag).toBe("ProjectDeleteEntryError");
+
+        // The outside target must be untouched.
+        expect(
+          yield* fileSystem
+            .readFileString(path.join(outsideDir, "keep", "precious.txt"))
+            .pipe(Effect.orDie),
+        ).toBe("outside\n");
+      }),
+    );
+
+    it.effect("rejects renaming through a directory symlink that escapes the root", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const outsideDir = yield* makeTempDir;
+        yield* writeTextFile(outsideDir, "keep/precious.txt", "outside\n");
+        yield* fileSystem.symlink(path.join(outsideDir, "keep"), path.join(cwd, "linked-dir"));
+
+        const error = yield* workspaceFileSystem
+          .renameEntry({ cwd, fromRelativePath: "linked-dir", toRelativePath: "renamed-dir" })
+          .pipe(Effect.flip);
+        expect(error._tag).toBe("ProjectRenameEntryError");
+        expect(
+          yield* fileSystem
+            .readFileString(path.join(outsideDir, "keep", "precious.txt"))
+            .pipe(Effect.orDie),
+        ).toBe("outside\n");
+      }),
+    );
+  });
 });

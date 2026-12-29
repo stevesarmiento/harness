@@ -220,6 +220,9 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         assert.equal(yield* homeFor("~/.t3"), undefined);
         assert.equal(yield* homeFor("~/.t3/"), undefined);
         assert.equal(yield* homeFor("/home/dev/.t3/"), undefined);
+        // Fork: ~/.forma is this fork's live home.
+        assert.equal(yield* homeFor("~/.forma"), undefined);
+        assert.equal(yield* homeFor("/home/dev/.forma/"), undefined);
       }),
     );
 

@@ -45,6 +45,7 @@ import { useThreadSelectionStore } from "../threadSelectionStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { useUiStateStore } from "../uiStateStore";
 import { type CommandHandler, registerCommands } from "./dispatcher";
+import { APP_BASE_NAME } from "~/branding";
 
 const CHAT_ROUTE_ID = "/_chat";
 
@@ -211,7 +212,10 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
             stackedThreadToast({
               type: "info",
               title: m(msg("Preview is desktop-only")),
-              description: m(msg("Open T3 Code in the desktop app to use the in-app preview.")),
+              // Fork: Forma app name.
+              description: m(
+                msg`Open ${{ app: APP_BASE_NAME }} in the desktop app to use the in-app preview.`,
+              ),
             }),
           );
           return;

@@ -10,15 +10,16 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import { T, useMessages } from "gt-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import ChatView from "./ChatView";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
-import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
+import { DesktopSidebarReopenButton } from "./sidebar/DesktopSidebarReopenButton";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
-import { SidebarInset } from "./ui/sidebar";
+import { SidebarInset, SidebarInsetCard, SidebarTrigger } from "./ui/sidebar";
+import { cn } from "../lib/utils";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { isElectron } from "../env";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
@@ -250,20 +251,27 @@ export function ThreadRouteView({
       redirect = <Navigate to="/" replace />;
     }
   } else if (renderState === "unreachable" || (offShellBlocked && environmentUnreachable)) {
-    view = <UnreachableEnvironmentState />;
+    view = (
+      <ThreadRouteChrome>
+        <UnreachableEnvironmentState />
+      </ThreadRouteChrome>
+    );
   } else if (hiddenByTagFilter) {
     redirect = <Navigate to="/" replace />;
   } else if (loadFailure !== null) {
-    view = <ThreadLoadFailedState error={loadFailure} />;
+    view = (
+      <ThreadRouteChrome>
+        <ThreadLoadFailedState error={loadFailure} />
+      </ThreadRouteChrome>
+    );
   } else if (offShellBlocked) {
     // Before the shell bootstraps, a listed visible thread can still look off-shell.
     if (bootstrapComplete && unlistedThread !== null) redirect = <Navigate to="/" replace />;
   } else if (poppedOut) {
     view = (
-      <>
-        {isElectron ? <WorkspacePageHeader electron /> : null}
+      <ThreadRouteChrome>
         <PoppedOutThreadState threadRef={target.threadRef} />
-      </>
+      </ThreadRouteChrome>
     );
   } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
     view = (
@@ -278,14 +286,36 @@ export function ThreadRouteView({
 
   return (
     <SidebarInset
-      className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
+      // Fork: md:h-auto lets the Forma inset margins apply on the window chrome.
+      className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-auto"
       inert={background}
     >
       <BackgroundThreadContext value={background}>
-        <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
+        <HiddenThreadContext value={background}>
+          {view ?? <ThreadRouteChrome />}
+        </HiddenThreadContext>
       </BackgroundThreadContext>
       {background ? null : redirect}
     </SidebarInset>
+  );
+}
+
+// Fork: a header-height band plus the inset card hold the Forma chrome's geometry while a
+// thread loads and around the states that stand in for one.
+function ThreadRouteChrome({ children }: { children?: ReactNode }) {
+  return (
+    <>
+      <header
+        className={cn(
+          "workspace-topbar bg-background pl-(--workspace-gutter-start) md:bg-transparent md:pl-0 [--workspace-topbar-height:40px]",
+          isElectron && "drag-region [--workspace-topbar-height:39px]",
+        )}
+      >
+        <SidebarTrigger className="size-7 shrink-0 md:hidden" />
+        <DesktopSidebarReopenButton className="md:ml-0" />
+      </header>
+      <SidebarInsetCard>{children}</SidebarInsetCard>
+    </>
   );
 }
 

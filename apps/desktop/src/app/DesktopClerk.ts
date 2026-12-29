@@ -103,7 +103,8 @@ export const desktopClerkFrontendApiHostname = resolveDesktopClerkFrontendApiHos
 
 const decodeLaunchInstanceMetadata = Schema.decodeUnknownOption(
   Schema.Struct({
-    stageLabel: Schema.Literals(["Dev", "Beta", "Nightly"]),
+    // Fork: Forma's stable stage is Alpha, so its launches must decode too.
+    stageLabel: Schema.Literals(["Dev", "Alpha", "Beta", "Nightly"]),
     execPath: Schema.String,
   }),
 );

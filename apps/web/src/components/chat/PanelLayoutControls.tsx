@@ -1,11 +1,5 @@
-import {
-  PanelBottomIcon,
-  PanelRightIcon,
-  SquareMenuIcon,
-  Maximize2Icon,
-  Minimize2Icon,
-} from "lucide-react";
-import { useGT } from "gt-react";
+import { PanelBottomIcon, SquareMenuIcon } from "lucide-react";
+import { part, plural, useGT } from "gt-react";
 import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 
 import { cn } from "~/lib/utils";
@@ -13,6 +7,9 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
 
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
+import { HeaderIconActionButton } from "../HeaderIconActionButton";
+// Fork: Forma's own panel-control glyphs replace upstream's lucide icons.
+import { PanelCollapseIcon, PanelExpandIcon, SidebarPanelIcon } from "../icons/custom";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
@@ -37,6 +34,8 @@ export interface PanelLayoutControlsProps {
   rightPanelOpen: boolean;
   rightPanelShortcutLabel: string | null;
   rightPanelUnavailableLabel?: string;
+  /** Fork: running + waiting subagents in this thread; badges the right panel toggle. */
+  liveAgentCount?: number;
   onToggleTerminal: () => void;
   onToggleThreadPanel: () => void;
   onToggleRightPanel: () => void;
@@ -57,6 +56,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   rightPanelOpen,
   rightPanelShortcutLabel,
   rightPanelUnavailableLabel,
+  liveAgentCount = 0,
   onToggleTerminal,
   onToggleThreadPanel,
   onToggleRightPanel,
@@ -93,6 +93,20 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       )}
     </SharedTooltipTrigger>
   );
+  // Fork: the live-agent count rides on the right panel toggle's label and tooltip.
+  const liveAgentsLabel =
+    liveAgentCount > 0
+      ? gt`${plural(
+          { count: liveAgentCount },
+          {
+            one: part`${{ count: liveAgentCount }} agent working`,
+            other: part`${{ count: liveAgentCount }} agents working`,
+          },
+        )}`
+      : null;
+  const rightPanelToggleLabel = rightPanelShortcutLabel
+    ? gt`Toggle right panel (${{ shortcut: rightPanelShortcutLabel }})`
+    : gt`Toggle right panel`;
 
   return (
     <div
@@ -123,7 +137,8 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
             size="sm"
             disabled={!terminalAvailable}
           >
-            <PanelBottomIcon className="size-4" />
+            {/* Fork: Forma's terminal glyph sits a step smaller than its neighbours. */}
+            <PanelBottomIcon className="size-3.5" />
           </Toggle>
         </SharedTooltipTrigger>
       ) : null}
@@ -132,15 +147,15 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
           render={<span className="flex shrink-0" />}
           label={
             rightPanelAvailable
-              ? rightPanelShortcutLabel
-                ? gt`Toggle right panel (${{ shortcut: rightPanelShortcutLabel }})`
-                : gt`Toggle right panel`
+              ? liveAgentsLabel
+                ? `${rightPanelToggleLabel} · ${liveAgentsLabel}`
+                : rightPanelToggleLabel
               : (rightPanelUnavailableLabel ?? gt`Right panel is unavailable`)
           }
           side="bottom"
         >
           <Toggle
-            className="shrink-0 [-webkit-app-region:no-drag]"
+            className="relative shrink-0 [-webkit-app-region:no-drag]"
             pressed={rightPanelOpen}
             onPointerDown={() => {
               // The press moves focus onto this button, so read where it was first.
@@ -157,13 +172,25 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
               onToggleRightPanel();
               if (shouldFocusChat) requestWorkspaceContentFocus(ownerDocument);
             }}
-            aria-label={gt`Toggle right panel`}
+            aria-label={
+              liveAgentsLabel
+                ? `${gt`Toggle right panel`}, ${liveAgentsLabel}`
+                : gt`Toggle right panel`
+            }
             data-right-panel-toggle
             variant="ghost"
             size="sm"
             disabled={!rightPanelAvailable}
           >
-            <PanelRightIcon className="size-4" />
+            <SidebarPanelIcon filled={rightPanelOpen} className="size-4 rotate-180" />
+            {liveAgentCount > 0 ? (
+              <span
+                aria-hidden
+                className="absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-info px-1 text-3xs font-semibold tabular-nums text-white"
+              >
+                {liveAgentCount}
+              </span>
+            ) : null}
           </Toggle>
         </SharedTooltipTrigger>
       ) : null}
@@ -174,11 +201,11 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
 export const RightPanelMaximizeControl = memo(function RightPanelMaximizeControl({
   maximized,
   onToggle,
-  shortcutLabel,
+  shortcutLabel = null,
 }: {
   maximized: boolean;
   onToggle: () => void;
-  shortcutLabel: string | null;
+  shortcutLabel?: string | null;
 }) {
   const gt = useGT();
   const label = maximized ? gt`Restore panel size` : gt`Maximize panel`;
@@ -190,20 +217,23 @@ export const RightPanelMaximizeControl = memo(function RightPanelMaximizeControl
   return (
     <SharedTooltipTrigger
       render={
-        <Toggle
-          className="shrink-0 [-webkit-app-region:no-drag]"
-          pressed={maximized}
-          onPressedChange={onToggle}
+        // Fork: HeaderIconActionButton matches the sibling header controls it sits inline with.
+        <HeaderIconActionButton
           aria-label={label}
-          variant="ghost"
-          size="sm"
-        >
-          {maximized ? <Minimize2Icon className="size-4" /> : <Maximize2Icon className="size-4" />}
-        </Toggle>
+          pressed={maximized}
+          className="[-webkit-app-region:no-drag]"
+          onClick={onToggle}
+        />
       }
       label={tooltipLabel}
       side="bottom"
-    />
+    >
+      {maximized ? (
+        <PanelCollapseIcon className="size-4" aria-hidden />
+      ) : (
+        <PanelExpandIcon className="size-4" aria-hidden />
+      )}
+    </SharedTooltipTrigger>
   );
 });
 

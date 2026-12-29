@@ -77,10 +77,9 @@ import {
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
-  PaletteIcon,
+  MonitorIcon,
   RotateCcwIcon,
   SettingsIcon,
-  MonitorIcon,
   PinIcon,
   PinOffIcon,
   PlugIcon,
@@ -333,9 +332,10 @@ function openIntentView(
         groups: [{ value: NEW_THREAD_IN_GROUP, label: resolve(msg("Projects")), items: [] }],
       };
     case "change-theme":
+      // Fork: `theme.select` opens the appearance submenu; there is no theme library.
       return {
-        addonIcon: <PaletteIcon className={ADDON_ICON_CLASS} />,
-        groups: [{ value: "themes", label: resolve(msg("Change theme")), items: [] }],
+        addonIcon: <MonitorIcon className={ADDON_ICON_CLASS} />,
+        groups: [{ value: "appearance", label: resolve(msg("Change appearance")), items: [] }],
       };
     case "search":
     case "change-workspace-folder":
@@ -605,7 +605,7 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadHasSubagents = useThreadHasSubagents(
     activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
   );
-  const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
+  const { changeAppearanceItem } = useCommandPaletteThemeItems();
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
     query: deferredQuery,
@@ -1949,10 +1949,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  actionItems.push(changeThemeItem);
   actionItems.push(changeAppearanceItem);
-
-  actionItems.push(themeEditorItem);
 
   actionItems.push({
     kind: "action",
@@ -2186,11 +2183,9 @@ function OpenCommandPaletteDialog(props: {
               ]
             : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) && portForwardItem
               ? portForwardItem.groups
-              : currentView?.groups[0]?.value === "themes"
-                ? changeThemeItem.groups
-                : currentView?.groups[0]?.value === "appearance"
-                  ? changeAppearanceItem.groups
-                  : (currentView?.groups ?? rootGroups);
+              : currentView?.groups[0]?.value === "appearance"
+                ? changeAppearanceItem.groups
+                : (currentView?.groups ?? rootGroups);
 
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;

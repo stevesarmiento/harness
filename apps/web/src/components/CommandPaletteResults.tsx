@@ -3,7 +3,8 @@ import { useLegendListRef } from "~/hooks/useLegendListRef";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
-import { ChevronRightIcon } from "lucide-react";
+// Fork: Forma glyph chevron.
+import { IconChevronRight as ChevronRightIcon } from "symbols-react";
 import { type ComponentProps, Fragment, memo, type RefObject, useState } from "react";
 import { T } from "gt-react";
 import { createStore, useStore } from "zustand";
@@ -394,7 +395,7 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
       ) : null}
       {shortcutLabel ? <CommandShortcut>{shortcutLabel}</CommandShortcut> : null}
       {props.item.kind === "submenu" ? (
-        <ChevronRightIcon className="-me-0.5 ms-auto size-4 shrink-0 text-muted-foreground/70" />
+        <ChevronRightIcon className="ml-auto size-2.5 shrink-0 fill-muted-foreground/50" />
       ) : null}
     </CommandItem>
   );

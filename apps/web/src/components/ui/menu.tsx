@@ -10,6 +10,9 @@ import { Spinner } from "./spinner";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
 import { usePortalContainer } from "./portal-container";
 
+const MenuCreateHandle = MenuPrimitive.createHandle;
+type MenuHandle<Payload> = MenuPrimitive.Handle<Payload>;
+
 function Menu<Payload>(props: MenuPrimitive.Root.Props<Payload>) {
   const actionsRef = usePopupActionsRef(props.actionsRef);
   return (
@@ -423,6 +426,9 @@ function MenuSubPopup({
 }
 
 export {
+  MenuCreateHandle,
+  type MenuHandle,
+  MenuCreateHandle as DropdownMenuCreateHandle,
   Menu,
   Menu as DropdownMenu,
   MenuTrigger,

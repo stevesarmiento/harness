@@ -10,7 +10,6 @@ import {
   DEFAULT_RESIZE_IMAGE_ATTACHMENTS,
   useResizeImageAttachments,
 } from "../../hooks/useResizeImageAttachments";
-import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -25,6 +24,7 @@ import {
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   SidebarProjectSortOrder,
+  type ThreadCleanupInactiveDays,
   ScreenReaderAnnouncements,
   ToolCallVisibility,
   type IdleCompactionMode,
@@ -58,12 +58,9 @@ import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { isElectron } from "../../env";
 import { buildHostedChannelSelectionUrl, type HostedAppChannel } from "../../hostedPairing";
-import {
-  readAppearanceModePreference,
-  readThemeHalves,
-  readThemePreference,
-  useTheme,
-} from "../../hooks/useTheme";
+import { usePrimarySettings, useUpdatePrimarySettings } from "../../hooks/useSettings";
+import { useTheme } from "../../hooks/useTheme";
+import { formatThreadCleanupWindowLabel } from "../../lib/threadCleanup";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
@@ -71,12 +68,12 @@ import {
 } from "./useScopedSettings";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
-import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
+import { localSidebarRowLayoutSetAt } from "./SidebarRowLayoutRow";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState, useRunningAppVersion } from "../../state/desktopUpdate";
-import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
+import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import {
   getTextGenerationModelOptionsByInstance,
   resolveAppModelSelectionState,
@@ -471,15 +468,8 @@ export function useSettingsRestore(onRestored?: () => void) {
   const gt = useGT();
   const [hiddenNavigationEntries, setHiddenNavigationEntries] = useHiddenNavigationEntries();
   const [resizeImageAttachments, setResizeImageAttachments] = useResizeImageAttachments();
-  const {
-    theme,
-    setTheme,
-    followSystem,
-    setFollowSystem,
-    setThemeHalf,
-    clearThemeHalves,
-    themeHalves,
-  } = useTheme();
+  // Fork: Forma's theme has no follow-system toggle or theme mix to restore.
+  const { theme, setTheme } = useTheme();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
 
@@ -492,8 +482,6 @@ export function useSettingsRestore(onRestored?: () => void) {
   const changedSettingLabels = [
     ...(hiddenNavigationEntries.length > 0 ? [gt`Navigation entries`] : []),
     ...(theme !== "system" ? [gt`Theme`] : []),
-    ...(!followSystem ? [gt`Follow system`] : []),
-    ...(themeHalves !== null ? [gt`Theme mix`] : []),
     ...(settings.appearanceContrast !== DEFAULT_UNIFIED_SETTINGS.appearanceContrast
       ? [gt`Contrast`]
       : []),
@@ -684,17 +672,8 @@ export function useSettingsRestore(onRestored?: () => void) {
     );
     if (!confirmed) return;
 
-    // Reset only dirty theme keys so storage failures cannot block other settings; re-read after confirmation
-    // for safe rollback.
-    let previousTheme = theme;
-    try {
-      previousTheme = readThemePreference();
-    } catch {}
-    const liveHalves = readThemeHalves();
-    const needsThemeReset = previousTheme !== "system";
-    const needsMixReset = liveHalves !== null;
-    const needsFollowSystemReset = readAppearanceModePreference(previousTheme) !== "system";
-    const notifyThemeRestoreFailure = () => {
+    // Fork: Forma's theme is one local preference; reset its mode alongside the settings.
+    if (theme !== "system" && !setTheme("system")) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
@@ -702,26 +681,6 @@ export function useSettingsRestore(onRestored?: () => void) {
           description: gt`Try again.`,
         }),
       );
-    };
-    // Restore the base preference before the mix because restoring the base clears the mix.
-    const previousHalves = liveHalves;
-    const rollbackThemeState = () => {
-      if (needsThemeReset) setTheme(previousTheme);
-      if (previousHalves?.light) setThemeHalf("light", previousHalves.light);
-      if (previousHalves?.dark) setThemeHalf("dark", previousHalves.dark);
-    };
-    if (needsThemeReset && !setTheme("system")) {
-      notifyThemeRestoreFailure();
-      return;
-    }
-    if (needsMixReset && !clearThemeHalves()) {
-      rollbackThemeState();
-      notifyThemeRestoreFailure();
-      return;
-    }
-    if (needsFollowSystemReset && !setFollowSystem(true)) {
-      rollbackThemeState();
-      notifyThemeRestoreFailure();
       return;
     }
     updateSettings({
@@ -2135,6 +2094,57 @@ function ScopedCompactIdleThreadsRow() {
   );
 }
 
+const THREAD_CLEANUP_DAY_OPTIONS: readonly ThreadCleanupInactiveDays[] = [1, 3, 7, 14, 30];
+
+/** Fork: Forma's sidebar cleanup archives threads idle for this many days. */
+function ThreadCleanupWindowRow() {
+  const gt = useGT();
+  const setting = useSearchableSetting();
+  const settings = usePrimarySettings();
+  const updateSettings = useUpdatePrimarySettings();
+  return (
+    <SettingsRow
+      {...setting("thread-cleanup-window")}
+      description={gt`Sidebar cleanup archives threads with no user message in this many days.`}
+      resetAction={
+        settings.threadCleanupInactiveDays !==
+        DEFAULT_UNIFIED_SETTINGS.threadCleanupInactiveDays ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset thread cleanup window to default`}
+            onClick={() =>
+              updateSettings({
+                threadCleanupInactiveDays: DEFAULT_UNIFIED_SETTINGS.threadCleanupInactiveDays,
+              })
+            }
+          />
+        ) : null
+      }
+      control={
+        <Select
+          value={String(settings.threadCleanupInactiveDays)}
+          onValueChange={(value) => {
+            const nextValue = THREAD_CLEANUP_DAY_OPTIONS.find((days) => String(days) === value);
+            if (nextValue !== undefined) updateSettings({ threadCleanupInactiveDays: nextValue });
+          }}
+        >
+          <SelectTrigger className="w-full sm:w-40" aria-label={gt`Thread cleanup window`}>
+            <SelectValue>
+              {formatThreadCleanupWindowLabel(settings.threadCleanupInactiveDays)}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {THREAD_CLEANUP_DAY_OPTIONS.map((days) => (
+              <SelectItem key={days} hideIndicator value={String(days)}>
+                {formatThreadCleanupWindowLabel(days)}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
+
 export function ThreadsSettingsPanel() {
   const subsection = useSettingsSubsection();
   const setting = useSearchableSetting();
@@ -2404,6 +2414,11 @@ export function ThreadsSettingsPanel() {
           ) : null}
         </SettingsSection>
       ) : null}
+
+      {/* Fork: Forma's thread cleanup window. */}
+      <SettingsSection id="thread-cleanup" title={gt`Cleanup`}>
+        <ThreadCleanupWindowRow />
+      </SettingsSection>
 
       <SettingsSection {...subsection("text-generation")}>
         <SettingsRow
@@ -2799,11 +2814,9 @@ export function AboutSettingsPanel() {
   const subsection = useSettingsSubsection();
   const setting = useSearchableSetting();
   const gt = useGT();
-  const messages = useMessages();
   const primaryPolicy = usePrimaryManagedPolicy();
   // The Welcome page sets up this computer, so it needs one.
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const telemetryOff = managedTelemetryOffMessage(primaryPolicy, messages);
   return (
     <SettingsPageContainer>
       <SettingsSection {...subsection("about")}>
@@ -2858,25 +2871,8 @@ export function AboutSettingsPanel() {
 
       <SettingsSection id="legal" title={gt`Legal`}>
         <SettingsRow
-          {...setting("privacy-policy")}
-          description={
-            telemetryOff === undefined
-              ? gt`How we handle your data, including the pseudonymous product usage data T3 Code collects.`
-              : gt`How we handle your data. ${{ telemetryOff }}`
-          }
-          control={
-            <Button
-              render={<a href={PRIVACY_POLICY_URL} target="_blank" rel="noreferrer noopener" />}
-              size="sm"
-              variant="outline"
-            >
-              <T>View policy</T>
-            </Button>
-          }
-        />
-        <SettingsRow
           {...setting("open-source-licenses")}
-          description={gt`Notices for dependencies, assets, and optional tools used by T3 Code.`}
+          description={gt`Notices for dependencies, assets, and optional tools used by Forma.`}
           control={
             <Button
               render={<Link to="/settings/open-source-licenses" />}

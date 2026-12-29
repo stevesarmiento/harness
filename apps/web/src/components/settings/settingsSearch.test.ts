@@ -5,9 +5,11 @@ import {
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,
   isSettingsSearchScopeAvailable,
+  movedSettingsPath,
   searchSettings,
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
+  settingsNavGroups,
   type SettingsSearchItem,
 } from "./settingsSearch";
 
@@ -220,5 +222,32 @@ describe("searchSettings", () => {
       expect(isSettingsSearchScopeAvailable(scope, "project")).toBe(true);
       expect(isSettingsSearchScopeAvailable(scope, "checkout")).toBe(true);
     }
+  });
+});
+
+// Fork: Forma-only pages and rows inside upstream's settings.
+describe("Forma settings", () => {
+  it("keeps Forma-only pages and rows reachable and drops the privacy-policy row", () => {
+    expect(settingsNavGroups(false).flatMap((group) => group.paths)).toContain("/settings/safety");
+    expect(searchSettings("app icon")[0]).toMatchObject({
+      id: "app-icon",
+      to: "/settings/appearance",
+    });
+    expect(searchSettings("protected paths")[0]).toMatchObject({
+      id: "protected-paths",
+      to: "/settings/safety",
+    });
+    expect(searchSettings("thread cleanup")[0]).toMatchObject({
+      id: "thread-cleanup-window",
+      to: "/settings/threads",
+    });
+    expect(searchSettings("hue saturation")[0]?.id).toBe("theme");
+    expect(searchSettings("privacy policy").map((item) => item.id)).not.toContain("privacy-policy");
+
+    expect(movedSettingsPath("/settings/interface", "app-icon")).toBe("/settings/appearance");
+    expect(movedSettingsPath("/settings/interface", "time-format")).toBe("/settings/general");
+    expect(movedSettingsPath("/settings/notifications", "")).toBe("/settings/general");
+    expect(movedSettingsPath("/settings/advanced", "legacy-sidebar")).toBe("/settings/labs");
+    expect(movedSettingsPath("/settings/advanced", "")).toBe("/settings/about");
   });
 });

@@ -114,7 +114,8 @@ export default function DocumentPages(props: {
   readonly details?: string;
 }) {
   const gt = useGT();
-  const { theme, resolvedTheme, themeHalves } = useTheme();
+  // Fork: Forma's useTheme exposes themeSettings, not upstream's themeHalves.
+  const { theme, resolvedTheme, themeSettings } = useTheme();
   const [colors, setColors] = useState(documentColors);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the host DOM's applied theme tokens so the sandboxed document receives the current palette.
   useEffect(() => {
@@ -122,7 +123,7 @@ export default function DocumentPages(props: {
     // oxlint-disable-next-line react/set-state-in-effect -- Read tokens after useTheme applies the selected palette.
     setColors(documentColors());
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Theme values invalidate the palette read from the host DOM.
-  }, [theme, resolvedTheme, themeHalves]);
+  }, [theme, resolvedTheme, themeSettings]);
   const [zoom, setZoom] = useState(1);
   const [outputHeight, setOutputHeight] = useState<number>();
   const stopObserving = useRef<(() => void) | null>(null);

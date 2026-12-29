@@ -82,7 +82,7 @@ import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { T3Wordmark } from "../T3Wordmark";
+import { LogomarkForma } from "../LogomarkForma";
 
 export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 
@@ -108,13 +108,14 @@ export function V2LifecycleRow(props: {
     return (
       <WorkLogRow
         wrapLabel
+        // Fork: Forma marks an interrupted run in the danger tone with an X.
         icon={
-          <span className="flex size-4 items-center justify-center text-icon-muted">
-            <CircleStopIcon aria-hidden className="block size-4 shrink-0 stroke-2" />
+          <span className="flex size-4 items-center justify-center text-destructive">
+            <XIcon aria-hidden className="block size-4 shrink-0 stroke-2" />
           </span>
         }
         label={
-          <span className="wrap-anywhere">
+          <span className="wrap-anywhere text-destructive">
             {gt`Run interrupted`}
             {reason ? <span className="whitespace-pre-wrap opacity-70"> {reason}</span> : null}
             {props.stoppedBy ? (
@@ -191,7 +192,8 @@ export function V2LifecycleRow(props: {
     return (
       <WorkLogRow
         data-v2-item-type={item.type}
-        icon={<T3Wordmark className="size-4 text-icon-muted" aria-hidden />}
+        // Fork: Forma mark for app-created threads.
+        icon={<LogomarkForma className="size-4 text-icon-muted" aria-hidden />}
         label={
           item.title ? (
             <T>

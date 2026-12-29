@@ -66,6 +66,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   availableEditors,
   openInCwd,
   openInCwdIsFile = false,
+  presentation = "toolbar",
   compact = false,
   enableShortcut = true,
   displayMode = "toolbar",
@@ -76,6 +77,8 @@ export const OpenInPicker = memo(function OpenInPicker({
   availableEditors: ReadonlyArray<EditorId>;
   openInCwd: string | null;
   openInCwdIsFile?: boolean;
+  /** Fork: "items" renders the bare editor list for a host menu (Forma header actions). */
+  presentation?: "toolbar" | "items";
   compact?: boolean;
   enableShortcut?: boolean;
   displayMode?: "toolbar" | "panel";
@@ -179,7 +182,14 @@ export const OpenInPicker = memo(function OpenInPicker({
             <MenuItem
               disabled={!openInCwd || !canOpenEditor}
               key={value}
-              onClick={() => setPreferredEditor(value)}
+              onClick={() => {
+                // Fork: the Forma header menu's "items" list opens the editor directly.
+                if (presentation === "items") {
+                  void openInEditor(value);
+                } else {
+                  setPreferredEditor(value);
+                }
+              }}
             >
               <Icon aria-hidden="true" className={getOpenInIconClass(kind)} />
               <MenuItemLabel>{label}</MenuItemLabel>
@@ -199,6 +209,9 @@ export const OpenInPicker = memo(function OpenInPicker({
       )}
     </>
   );
+  if (presentation === "items") {
+    return editorItems;
+  }
 
   const primaryControlLabel = compact ? gt`Open file in preferred editor` : primaryLabel;
   const primaryControl = (
@@ -307,3 +320,13 @@ export const OpenInPicker = memo(function OpenInPicker({
     </ActionGroup>
   );
 });
+
+/** Fork: flat editor list for the Forma chat header actions menu. */
+export function OpenInMenuItems(props: {
+  environmentId: EnvironmentId;
+  openFavoriteEditorShortcutLabel: string | null;
+  availableEditors: ReadonlyArray<EditorId>;
+  openInCwd: string | null;
+}) {
+  return <OpenInPicker {...props} presentation="items" />;
+}

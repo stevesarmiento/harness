@@ -29,7 +29,14 @@ import type {
   ThreadPullRequestLink,
 } from "@t3tools/contracts/threadPullRequest";
 import { mSource, msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
-import { FolderGit2Icon, TerminalIcon } from "lucide-react";
+import {
+  CircleAlertIcon,
+  CircleQuestionMarkIcon,
+  CircleXIcon,
+  FolderGit2Icon,
+  TerminalIcon,
+  type LucideIcon,
+} from "lucide-react";
 import type { MessageResolver } from "../i18n/messages";
 import {
   useEnvironmentLabel,
@@ -80,10 +87,13 @@ import {
   pullRequestMatchesSearchQuery,
   resolveThreadLastVisitedAt,
   resolveThreadStatusPill,
+  type ThreadStatusGlyph,
   type ThreadStatusPill,
   useRetainedValue,
   useSidebarRowSubscriptionLease,
 } from "./Sidebar.logic";
+import { SidebarCompletedIcon, SidebarPlanReadyIcon } from "./icons/custom";
+import { PixelGridLoader } from "./ui/pixel-grid-loader";
 
 import type { SidebarThreadSummary } from "../types";
 import { formatWorktreePathForDisplay } from "../worktreeCleanup";
@@ -1208,26 +1218,63 @@ export function ThreadWorktreeIndicator({
   );
 }
 
+// Fork: Forma status glyphs (pixel grid while working, custom marks for
+// plan-ready/completed, alert/question marks for approval/input).
+const THREAD_STATUS_ICON_BY_GLYPH: Record<
+  Exclude<ThreadStatusGlyph, "grid" | "file-text" | "check-check">,
+  LucideIcon
+> = {
+  "circle-alert": CircleAlertIcon,
+  "circle-question-mark": CircleQuestionMarkIcon,
+  "circle-x": CircleXIcon,
+};
+
+function SidebarStatusGlyph({ status }: { status: ThreadStatusPill }) {
+  const { glyph } = status;
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-flex size-3 shrink-0 items-center justify-center"
+      data-slot="sidebar-status-glyph"
+      data-status-glyph={glyph}
+    >
+      {glyph === "grid" ? (
+        // Only in-motion states animate; calm ones (Waiting, Offline) rest lit.
+        <PixelGridLoader variant="sidebar" animate={status.pulse} />
+      ) : glyph === "file-text" ? (
+        <SidebarPlanReadyIcon className="size-3" />
+      ) : glyph === "check-check" ? (
+        <SidebarCompletedIcon className="size-3" />
+      ) : (
+        (() => {
+          const Icon = THREAD_STATUS_ICON_BY_GLYPH[glyph];
+          return <Icon className="size-3" strokeWidth={2.25} />;
+        })()
+      )}
+    </span>
+  );
+}
+
 function ThreadStatusLabel({ status }: { status: ThreadStatusPill }) {
   const m = useMessages();
   const label = m(status.label);
   return (
     <SharedTooltipTrigger
-      render={
-        <span
-          role="img"
-          aria-label={label}
-          className={`inline-flex items-center gap-1 text-3xs ${status.colorClass}`}
-        />
-      }
+      render={<span role="img" aria-label={label} className="inline-flex items-center gap-1.5" />}
       label={label}
+      side="top"
     >
+      {/* Fork: a toned Forma glyph stands in for upstream's status dot. */}
       <span
-        className={`h-1.5 w-1.5 rounded-full ${status.dotClass} ${
-          status.pulse ? "motion-safe:animate-status-pulse" : ""
-        }`}
-      />
-      <span className="hidden md:inline">{label}</span>
+        className={cn("inline-flex size-4 shrink-0 items-center justify-center", status.colorClass)}
+      >
+        <SidebarStatusGlyph status={status} />
+      </span>
+      <span
+        className={cn("hidden text-ui-2xs font-medium tracking-tight md:inline", status.colorClass)}
+      >
+        {label}
+      </span>
     </SharedTooltipTrigger>
   );
 }

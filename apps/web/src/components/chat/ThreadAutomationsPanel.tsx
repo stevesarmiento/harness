@@ -34,6 +34,8 @@ import {
 } from "./threadDetailsPanelStyles";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
+// Fork: Forma UI type tokens (text-ui-*) replace the fixed text sizes in this file.
+
 const STATUS_DOT_CLASS: Record<ReturnType<typeof reportedScheduledRunStatus>, string> = {
   never: "bg-muted-foreground/40",
   running: "bg-sky-500",
@@ -176,7 +178,7 @@ export function ThreadAutomationsPanel(props: {
         />
       }
     >
-      <ul className="m-0 max-h-[13.5rem] list-none overflow-y-auto p-0">
+      <ul className="m-0 list-none p-0">
         {boundTasks.map((task) => (
           <li
             key={task.id}
@@ -210,12 +212,12 @@ export function ThreadAutomationsPanel(props: {
               side="left"
             >
               <span
-                className="block truncate text-sm font-medium text-foreground/80"
+                className="block truncate text-ui-sm font-medium text-foreground/80"
                 dir={textDirection(task.title)}
               >
                 {task.title}
               </span>
-              <p className="truncate text-2xs text-muted-foreground">
+              <p className="truncate text-ui-2xs text-muted-foreground">
                 {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m)}
               </p>
             </SharedTooltipTrigger>
@@ -281,7 +283,7 @@ export function ThreadAutomationsPanel(props: {
       </ul>
       {/* Kept last: the details card treats a section whose last child is empty as empty. */}
       {tasksQuery.error !== null ? (
-        <p className="px-2.5 py-1.5 text-2xs text-destructive">
+        <p className="px-2.5 py-1.5 text-ui-2xs text-destructive">
           <T>
             Could not load automations: <Var>{tasksQuery.error}</Var>
           </T>

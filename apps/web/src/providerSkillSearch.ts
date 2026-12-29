@@ -1,7 +1,7 @@
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import type { ServerLocalAgentSkill } from "@t3tools/contracts/localAgents";
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import {
-  dedupeProviderSkillsByName,
   isProviderSkillUserInvocable,
   providerSkillSearchText,
 } from "@t3tools/client-runtime/providerSkills";
@@ -11,7 +11,25 @@ import {
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
 
-export function scoreProviderSkill(skill: ServerProviderSkill, rawQuery: string): number | null {
+// Fork: project-local agent skills are searched alongside provider skills.
+type SearchableSkill = ServerLocalAgentSkill | ServerProviderSkill;
+
+function isLocalSkill(skill: SearchableSkill): skill is ServerLocalAgentSkill {
+  return "source" in skill && skill.source === "local-agents";
+}
+
+/** dedupeProviderSkillsByName for the mixed local-agent/provider list: first name wins. */
+function dedupeSkillsByName(skills: ReadonlyArray<SearchableSkill>): SearchableSkill[] {
+  const seenNames = new Set<string>();
+  return skills.filter((skill) => {
+    const normalizedName = providerSkillSearchText(skill.name.trim());
+    if (seenNames.has(normalizedName)) return false;
+    seenNames.add(normalizedName);
+    return true;
+  });
+}
+
+export function scoreProviderSkill(skill: SearchableSkill, rawQuery: string): number | null {
   const query = providerSkillSearchText(rawQuery);
   const normalizedName = providerSkillSearchText(skill.name);
   const normalizedLabel = providerSkillSearchText(formatProviderSkillDisplayName(skill));
@@ -72,11 +90,11 @@ export function scoreProviderSkill(skill: ServerProviderSkill, rawQuery: string)
 }
 
 export function searchProviderSkills(
-  skills: ReadonlyArray<ServerProviderSkill>,
+  skills: ReadonlyArray<SearchableSkill>,
   query: string,
   limit = Number.POSITIVE_INFINITY,
-): ServerProviderSkill[] {
-  const enabledSkills = dedupeProviderSkillsByName(skills.filter(isProviderSkillUserInvocable));
+): SearchableSkill[] {
+  const enabledSkills = dedupeSkillsByName(skills.filter(isProviderSkillUserInvocable));
   const normalizedQuery = normalizeSearchQuery(query, { trimLeadingPattern: /^\p{Sc}+/u });
 
   if (!normalizedQuery) {
@@ -84,7 +102,7 @@ export function searchProviderSkills(
   }
 
   const ranked: Array<{
-    item: ServerProviderSkill;
+    item: SearchableSkill;
     score: number;
     tieBreaker: string;
   }> = [];
@@ -100,7 +118,7 @@ export function searchProviderSkills(
       {
         item: skill,
         score,
-        tieBreaker: `${formatProviderSkillDisplayName(skill).toLowerCase()}\u0000${skill.name}`,
+        tieBreaker: `${isLocalSkill(skill) ? "0" : "1"}\u0000${formatProviderSkillDisplayName(skill).toLowerCase()}\u0000${skill.name}`,
       },
       limit,
     );

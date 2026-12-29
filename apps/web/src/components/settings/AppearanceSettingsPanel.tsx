@@ -1,9 +1,11 @@
-import type { CSSProperties } from "react";
-import { useState } from "react";
+import { useState, type ComponentType, type CSSProperties } from "react";
+import { ContrastIcon, MonitorIcon, MoonIcon, SunIcon } from "lucide-react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 import {
+  DEFAULT_APP_ICON_ID,
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
   DEFAULT_UNIFIED_SETTINGS,
+  type AppIconId,
   type ChatWidth,
   type HtmlPreviewWidth,
   type EffortDisplay,
@@ -20,13 +22,19 @@ import {
   type SidebarStageBackdropVariant,
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
-import { useCustomThemes } from "../../hooks/useCustomThemes";
-import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { APP_ICON_OPTIONS } from "../../appIcon";
+import {
+  updateClientSettings,
+  useClientSettings,
+  useEnvironmentIdentificationMode,
+} from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
+import { cn } from "../../lib/utils";
+import { DEFAULT_CUSTOM_THEME_SETTINGS, type ThemeMode } from "../../theme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
-import { ThemeLibrary } from "./ThemeSettings";
+import { ThemePreferenceSelector } from "./ThemePreferenceSelector";
 import {
   SettingResetButton,
   SettingsPageContainer,
@@ -93,23 +101,90 @@ const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string | Msg> = {
   bars: msg({ context: "show effort as bars" })`Bars`,
 };
 
+// Fork: Forma builds its theme from mode, hue, and saturation instead of a theme library.
+const THEME_MODE_OPTIONS: ReadonlyArray<{
+  readonly mode: ThemeMode;
+  readonly label: string;
+  readonly icon: ComponentType<{ className?: string }>;
+}> = [
+  { mode: "system", label: msg("System"), icon: MonitorIcon },
+  { mode: "light", label: msg("Light"), icon: SunIcon },
+  { mode: "dark", label: msg("Dark"), icon: MoonIcon },
+  { mode: "highContrast", label: msg("High Contrast"), icon: ContrastIcon },
+];
+
+function AppIconPreview({ id, src }: { id: AppIconId; src: string }) {
+  const [failed, setFailed] = useState(false);
+  const initials = id
+    .replace("forma-", "")
+    .split("-")
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("")
+    .slice(0, 2);
+
+  return (
+    <span
+      className="relative flex size-16 items-center justify-center overflow-hidden"
+      // App icon squircle radius, matching the dock artwork.
+      style={{ borderRadius: "22%" }}
+    >
+      {!failed ? (
+        <img
+          alt=""
+          className="size-full object-cover"
+          draggable={false}
+          onError={() => setFailed(true)}
+          src={src}
+        />
+      ) : (
+        <span className="text-xs font-semibold text-muted-foreground">{initials}</span>
+      )}
+    </span>
+  );
+}
+
+/** Fork: Forma app icons for browser chrome and the desktop dock. */
+function AppIconPicker({
+  value,
+  onChange,
+}: {
+  value: AppIconId;
+  onChange: (value: AppIconId) => void;
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-2 pt-1 pb-3 sm:grid-cols-5">
+      {APP_ICON_OPTIONS.map((option) => {
+        const selected = option.id === value;
+        return (
+          <button
+            aria-pressed={selected}
+            className={cn(
+              "flex min-h-0 flex-col items-center justify-center gap-2 rounded-xl border px-2 py-3 text-center transition-colors",
+              selected
+                ? "border-foreground/55 bg-accent text-foreground"
+                : "border-border text-muted-foreground hover:border-foreground/25 hover:bg-accent hover:text-foreground",
+            )}
+            key={option.id}
+            onClick={() => onChange(option.id)}
+            type="button"
+          >
+            <AppIconPreview id={option.id} src={option.previewSrc} />
+            <span className="text-xs leading-tight font-medium">{option.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function AppearanceSettingsPanel() {
   const subsection = useSettingsSubsection();
   const searchableSetting = useSearchableSetting();
-  const {
-    appearanceMode,
-    refreshTheme,
-    resolvedTheme,
-    setAppearanceMode,
-    setTheme,
-    setThemeHalf,
-    theme,
-    themeHalves,
-  } = useTheme();
+  const { themeSettings, setThemeHue, setThemeMode, setThemeSaturation, resolvedTheme } =
+    useTheme();
+  const appIcon = useClientSettings((clientSettings) => clientSettings.appIcon);
   const gt = useGT();
   const m = useMessages();
-  const customThemes = useCustomThemes();
-  const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const environmentStageLabel = useEnvironmentStageLabel();
@@ -158,22 +233,80 @@ export function AppearanceSettingsPanel() {
 
   return (
     <SettingsPageContainer>
-      <SettingsSection {...subsection("appearance")} variant="plain" hideTitle>
-        <div id={searchableSetting("theme").id}>
-          <ThemeLibrary
-            appearanceMode={appearanceMode}
-            customThemes={customThemes}
-            initialAppearance={resolvedTheme}
-            refreshTheme={refreshTheme}
-            isImportOpen={isImportThemeOpen}
-            setAppearanceMode={setAppearanceMode}
-            setTheme={setTheme}
-            setThemeHalf={setThemeHalf}
-            theme={theme}
-            themeHalves={themeHalves}
-            onImportOpenChange={setIsImportThemeOpen}
+      <SettingsSection {...subsection("appearance")}>
+        {/* Fork: Forma's mode, hue, and saturation controls replace upstream's theme library. */}
+        <SettingsRow
+          {...searchableSetting("theme")}
+          description={gt`Build a theme from mode, hue, and saturation.`}
+          resetAction={
+            themeSettings.mode !== DEFAULT_CUSTOM_THEME_SETTINGS.mode ||
+            themeSettings.hue !== DEFAULT_CUSTOM_THEME_SETTINGS.hue ||
+            themeSettings.saturation !== DEFAULT_CUSTOM_THEME_SETTINGS.saturation ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset theme to default`}
+                onClick={() => {
+                  setThemeMode(DEFAULT_CUSTOM_THEME_SETTINGS.mode);
+                  setThemeHue(DEFAULT_CUSTOM_THEME_SETTINGS.hue);
+                  setThemeSaturation(DEFAULT_CUSTOM_THEME_SETTINGS.saturation);
+                }}
+              />
+            ) : null
+          }
+          control={
+            <div className="w-full sm:w-44">
+              <Select
+                value={themeSettings.mode}
+                onValueChange={(value) => {
+                  const option = THEME_MODE_OPTIONS.find((candidate) => candidate.mode === value);
+                  if (option) setThemeMode(option.mode);
+                }}
+              >
+                <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt`Theme mode`}>
+                  <SelectValue>
+                    {m(
+                      THEME_MODE_OPTIONS.find((option) => option.mode === themeSettings.mode)
+                        ?.label ?? THEME_MODE_OPTIONS[0]!.label,
+                    )}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {THEME_MODE_OPTIONS.map(({ mode, label, icon: Icon }) => (
+                    <SelectItem hideIndicator key={mode} value={mode}>
+                      <span className="flex items-center gap-2">
+                        <Icon className="size-3.5 shrink-0 opacity-60" />
+                        <span className="truncate">{m(label)}</span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+          }
+        >
+          <ThemePreferenceSelector
+            onHueChange={setThemeHue}
+            onSaturationChange={setThemeSaturation}
+            resolvedTheme={resolvedTheme}
+            theme={themeSettings}
           />
-        </div>
+        </SettingsRow>
+        <SettingsRow
+          {...searchableSetting("app-icon")}
+          description={gt`Choose the artwork used for browser chrome and the desktop dock or window icon.`}
+          resetAction={
+            appIcon !== DEFAULT_APP_ICON_ID ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset app icon to default`}
+                onClick={() => updateClientSettings({ appIcon: DEFAULT_APP_ICON_ID })}
+              />
+            ) : null
+          }
+        >
+          <AppIconPicker
+            onChange={(nextAppIcon) => updateClientSettings({ appIcon: nextAppIcon })}
+            value={appIcon}
+          />
+        </SettingsRow>
       </SettingsSection>
 
       <SettingsSection {...subsection("appearance-interface")}>

@@ -47,19 +47,21 @@ import {
   CheckIcon,
   CircleAlertIcon,
   CircleCheckIcon,
-  CircleDashedIcon,
-  CircleDotDashedIcon,
+  CircleQuestionMarkIcon,
   ClockIcon,
   FolderGit2Icon,
   GitBranchIcon,
   PinIcon,
   PinOffIcon,
-  SquarePenIcon,
   TerminalIcon,
   Undo2Icon,
   UnplugIcon,
+  UserRoundIcon,
   XIcon,
 } from "lucide-react";
+// Fork: Forma iconography (the unsent-work pen and the row status glyphs).
+import { NewThreadIcon, SidebarCompletedIcon, SidebarPlanReadyIcon } from "../icons/custom";
+import { PixelGridLoader } from "../ui/pixel-grid-loader";
 import {
   memo,
   Fragment,
@@ -96,15 +98,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import {
-  AlarmClockFilledIcon,
-  CircleAlertFilledIcon,
-  CircleCheckFilledIcon,
-  CircleHelpFilledIcon,
-  ShieldAlertFilledIcon,
-  UserAlertFilledIcon,
-  UserFilledIcon,
-} from "../Icons";
+import { AlarmClockFilledIcon } from "../Icons";
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
@@ -113,6 +107,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-status";
 import {
   animateSidebarLayoutChanges,
+  isSidebarThreadPlanReady,
   resolveSidebarRowAccessibility,
   type SidebarDropVerb,
   type SidebarSection,
@@ -166,8 +161,6 @@ import {
   type SidebarRowLine,
   type SidebarRowToken,
 } from "./sidebarRowLayout";
-import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
-import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { visibleClock } from "~/lib/visibleClock";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
@@ -590,12 +583,16 @@ type SortableThreadRowBag = Pick<
   "listeners" | "setNodeRef" | "transform" | "transition" | "isDragging"
 >;
 
+// Fork: the unsent-work pen is Forma's NewThreadIcon, matching the new-thread button.
 export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
 /** Stronger inside a colored group, whose own tint mutes the amber. */
 const groupedDraftSurfaceClassName = "bg-warning/8 hover:bg-warning/12";
 export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
 
-/** A card's height in rem, from the lines it shows; summed in px at the 16px default. */
+/**
+ * A card's height in rem, from the lines it shows; summed in px at the 16px default.
+ * Fork: 4px of block padding (upstream: 8px), so Forma's one-line card is h-7.
+ */
 export function sidebarCardHeightRem(input: {
   middleFolds: boolean;
   bottomFolds: boolean;
@@ -603,7 +600,7 @@ export function sidebarCardHeightRem(input: {
   reservesWrappedTitle: boolean;
 }): number {
   return (
-    (16 +
+    (8 +
       20 +
       (input.middleFolds ? 0 : 24) +
       (input.bottomFolds ? 0 : input.titleLine === "bottom" ? 22 : 18) +
@@ -705,28 +702,58 @@ const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
   ),
 };
 
-const TOP_STATUS_ICONS = {
-  connection: UnplugIcon,
-  working: CircleDashedIcon,
-  waiting: CircleDotDashedIcon,
-  input: CircleHelpFilledIcon,
-  action: UserAlertFilledIcon,
-  request: UserFilledIcon,
-  approval: ShieldAlertFilledIcon,
-  failed: CircleAlertFilledIcon,
-  done: CircleCheckFilledIcon,
-  woke: AlarmClockFilledIcon,
-} as const;
+// Fork: Forma's status glyphs. The pixel grid animates only for Working (and
+// pauses offscreen / under reduced motion); Waiting shows it lit and still.
+// Failed and Limited stay text-only.
+type TopStatusIconKind =
+  | "connection"
+  | "working"
+  | "waiting"
+  | "input"
+  | "action"
+  | "request"
+  | "approval"
+  | "plan-ready"
+  | "failed"
+  | "done"
+  | "woke";
 
-export function TopStatusIcon(props: {
-  icon: keyof typeof TOP_STATUS_ICONS;
-  className?: string | undefined;
-}) {
-  const Icon = TOP_STATUS_ICONS[props.icon];
-  // Icons center on the line box; Inter's caps sit half a pixel above its middle.
-  return (
-    <Icon aria-hidden className={cn("size-3.5 shrink-0 -translate-y-[0.5px]", props.className)} />
-  );
+export function TopStatusIcon(props: { icon: TopStatusIconKind; className?: string | undefined }) {
+  switch (props.icon) {
+    case "working":
+    case "waiting":
+      return (
+        <span
+          aria-hidden
+          className={cn("inline-flex size-4 shrink-0 items-center justify-center", props.className)}
+        >
+          <PixelGridLoader variant="sidebar" animate={props.icon === "working"} />
+        </span>
+      );
+    case "plan-ready":
+      return (
+        <SidebarPlanReadyIcon aria-hidden className={cn("size-3.5 shrink-0", props.className)} />
+      );
+    case "done":
+      return (
+        <SidebarCompletedIcon aria-hidden className={cn("size-3.5 shrink-0", props.className)} />
+      );
+    case "failed":
+      return null;
+    default: {
+      const Icon = {
+        connection: UnplugIcon,
+        approval: CircleAlertIcon,
+        input: CircleQuestionMarkIcon,
+        action: CircleQuestionMarkIcon,
+        request: UserRoundIcon,
+        woke: AlarmClockIcon,
+      }[props.icon];
+      return (
+        <Icon aria-hidden className={cn("size-3.5 shrink-0", props.className)} strokeWidth={2.25} />
+      );
+    }
+  }
 }
 
 /** A thread's status as rows show it: label, icon and color. Null when there is nothing to show. */
@@ -738,8 +765,11 @@ export function resolveThreadStatusPresentation(
     readonly goal: boolean;
     readonly woke: boolean;
     readonly unread: boolean;
+    /** Fork: a settled plan-mode thread holds a plan the user can act on. */
+    readonly planReady?: boolean | undefined;
   },
 ) {
+  // Fork: status hues match Forma's mobile Live Activity and widgets.
   return input.status === "preparing" || input.status === "working"
     ? {
         label:
@@ -749,7 +779,7 @@ export function resolveThreadStatusPresentation(
               ? gt({ context: "thread status: working on a goal" })`Goal`
               : gt({ context: "thread status" })`Working`,
         icon: "working" as const,
-        className: "text-info-foreground",
+        className: "text-info",
       }
     : input.status === "waiting"
       ? {
@@ -784,31 +814,37 @@ export function resolveThreadStatusPresentation(
                   icon: "request" as const,
                   className: "text-guest-foreground",
                 }
-              : input.status === "limited"
+              : input.planReady
                 ? {
-                    label: gt({ context: "thread status: usage limited" })`Limited`,
-                    icon: "failed" as const,
-                    className: "text-warning-foreground",
+                    label: gt({ context: "thread status: a plan awaits the user" })`Plan Ready`,
+                    icon: "plan-ready" as const,
+                    className: "text-violet-600 dark:text-violet-300",
                   }
-                : input.status === "failed"
+                : input.status === "limited"
                   ? {
-                      label: gt({ context: "thread status" })`Failed`,
+                      label: gt({ context: "thread status: usage limited" })`Limited`,
                       icon: "failed" as const,
-                      className: "text-error-foreground",
+                      className: "text-warning",
                     }
-                  : input.woke
+                  : input.status === "failed"
                     ? {
-                        label: gt({ context: "thread status: woke from snooze" })`Woke`,
-                        icon: "woke" as const,
-                        className: "text-info-foreground",
+                        label: gt({ context: "thread status" })`Failed`,
+                        icon: "failed" as const,
+                        className: "text-error",
                       }
-                    : input.unread
+                    : input.woke
                       ? {
-                          label: gt({ context: "thread status" })`Done`,
-                          icon: "done" as const,
-                          className: "text-success-foreground",
+                          label: gt({ context: "thread status: woke from snooze" })`Woke`,
+                          icon: "woke" as const,
+                          className: "text-warning",
                         }
-                      : null;
+                      : input.unread
+                        ? {
+                            label: gt({ context: "thread status" })`Done`,
+                            icon: "done" as const,
+                            className: "text-success",
+                          }
+                        : null;
 }
 
 /** Resolves a thread row's status and top-right badge; null `topStatus` leaves the slot to time. */
@@ -843,6 +879,7 @@ export function resolveSidebarThreadStatus(
           goal: thread.goal?.status === "active",
           woke: isWoke,
           unread: isUnread,
+          planReady: isSidebarThreadPlanReady(thread),
         });
   return { status, topStatus, isWoke, isUnread };
 }
@@ -892,6 +929,8 @@ type SidebarThreadRowProps = {
   /** Outline rows: the group's color, drawn behind the row. */
   groupTint?: ProjectIconColor | undefined;
   layout: SidebarRowLayout;
+  /** Fork: names the machine of a thread with no project while the layout hides environments. */
+  scratchMachineLabel?: string | null | undefined;
   navigationParent?: string | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
   section?: SidebarSection | undefined;
@@ -992,7 +1031,8 @@ function ThreadRenameInput(props: {
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
       className={cn(
-        "min-w-0 flex-1 rounded-sm bg-card px-1 text-sm font-medium text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground",
+        // Fork: compact rows set titles (and the rename field) in text-xs.
+        "min-w-0 flex-1 rounded-sm border border-input bg-card px-1 text-xs font-medium text-card-foreground outline-none focus:border-foreground",
         props.className,
       )}
     />
@@ -1307,13 +1347,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     variant === "outline" && props.dragInGroup == null ? props.groupTint : undefined;
   const rowSurfaceClassName = cn(
     "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+    // Fork: settled rows recede further, and active/selected rows carry no light-theme ring.
     variantAction === "unsettle" &&
-      !props.isActive &&
-      "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label",
+      "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label/70",
     props.isActive
-      ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+      ? "bg-sidebar-row-active text-sidebar-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
       : isSelected || props.sweepAction !== null
-        ? "bg-sidebar-row-selected text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
+        ? "bg-sidebar-row-selected text-sidebar-foreground"
         : hasUnsentDraft
           ? cn(
               groupTint ? groupedDraftSurfaceClassName : draftSurfaceClassName,
@@ -1391,35 +1431,38 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       onTitleChange={onRenameTitleChange}
       onCommit={() => onCommitRename(threadRef, renamingTitle)}
       onCancel={onCancelRename}
-      // Card lines clip their overflow, so only padded slim and folder rows can let the frame bleed.
       // Stretched, so a spacer on the title's line cannot take half the field.
-      className={cn(
-        sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, true),
-        variant !== "card" && "-mx-1",
-      )}
+      className={sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, true)}
     />
   ) : (
     <span
-      ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
       className={cn(
-        "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
+        // Fork: compact rows set titles in text-xs.
+        "min-w-0 text-start text-xs transition-opacity motion-reduce:transition-none",
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
         shouldRecede ? "font-normal" : "font-medium",
         isRegeneratingTitle
-          ? "relative truncate text-muted-foreground"
+          ? // Fork: a regenerating title dims in place; Forma rows carry no repainting shimmer.
+            "truncate text-muted-foreground"
           : variant !== "slim"
             ? cn(
                 titleWraps ? "line-clamp-2 break-words whitespace-normal" : "truncate",
                 shouldRecede
-                  ? "text-sidebar-foreground/75 group-hover/sidebar-row:text-sidebar-foreground group-focus-visible/sidebar-row:text-sidebar-foreground"
-                  : status === "failed" && !isUnread && !isWoke
-                    ? "text-sidebar-foreground/95"
-                    : "text-sidebar-foreground",
+                  ? "text-secondary-label"
+                  : isUnread ||
+                      isWoke ||
+                      status === "input" ||
+                      status === "action" ||
+                      status === "request"
+                    ? "text-foreground"
+                    : status === "failed"
+                      ? "text-foreground/95"
+                      : "text-foreground/90",
               )
             : cn(
                 "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
                 shouldRecede
-                  ? "text-secondary-label"
+                  ? "text-secondary-label/70"
                   : props.isActive ||
                       isWoke ||
                       status === "input" ||
@@ -1434,9 +1477,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       dir={textDirection(thread.title)}
     >
       {thread.title}
-      {isRegeneratingTitle ? (
-        <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
-      ) : null}
     </span>
   );
 
@@ -1510,7 +1550,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         </>
       }
     >
-      <SquarePenIcon aria-hidden className={draftPenClassName} />
+      <NewThreadIcon aria-hidden className={draftPenClassName} />
     </SharedTooltipTrigger>
   ) : null;
   const showPin =
@@ -1655,6 +1695,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {runningSubagents}
       </SharedTooltipTrigger>
     ) : null;
+  const scratchMachine =
+    variant === "card" &&
+    props.scratchMachineLabel != null &&
+    props.layout.hidden.some((token) => token.id === "environment") ? (
+      <span className="inline-flex min-w-0 max-w-24 shrink items-center gap-1 text-ui-2xs text-muted-foreground/60">
+        <EnvironmentMachineIcon
+          aria-hidden
+          kind={props.environmentMachine}
+          className="size-3 shrink-0"
+        />
+        <span className="truncate">{props.scratchMachineLabel}</span>
+      </span>
+    ) : null;
   // The status takes the time's place, wherever the layout puts the time.
   const statusNode = pendingSync ? (
     <PendingSyncLabel />
@@ -1749,6 +1802,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 <T>Regenerating title</T>
               </span>
             ) : null}
+            {scratchMachine}
           </>
         );
     }
@@ -1905,7 +1959,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           : "[contain-intrinsic-size:auto_--spacing(13.5)]"
         : outline
           ? "[contain-intrinsic-size:auto_--spacing(6)]"
-          : "[contain-intrinsic-size:auto_--spacing(9)]",
+          : inFolder
+            ? "[contain-intrinsic-size:auto_--spacing(9)]"
+            : "[contain-intrinsic-size:auto_--spacing(7)]",
     );
     // Outline rows show no time, so the hover controls take their own room instead of covering
     // the traits at the end of the line.
@@ -1978,9 +2034,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               className={cn(
                 rowSurfaceClassName,
                 outline && skipOffscreenClassName,
+                // Fork: Forma's compact slim rows are h-7; boring folder rows keep upstream's h-9.
                 multiline
                   ? "flex flex-col justify-center px-2.5 py-1.5"
-                  : "flex h-9 items-center gap-2.5 px-2.5",
+                  : inFolder
+                    ? "flex h-9 items-center gap-2.5 px-2.5"
+                    : "flex h-7 items-center gap-2.5 px-2.5",
                 // Lines titles up with the folder name, past its chevron and icon.
                 outline ? "ps-3" : inFolder && "ps-9",
               )}
@@ -2028,6 +2087,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
             {multiline || !shows("issues") ? null : issueBadge}
+            {/* Fork: one-line rows keep their pull request badge. */}
+            {multiline || !shows("pullRequest") ? null : prBadge}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
                 <T>Regenerating title</T>
@@ -2225,7 +2286,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             unstyled contents would overflow a fixed height onto the next card. */}
         <div
           className={cn(
-            "relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
+            // Fork: 4px of block padding, matching sidebarCardHeightRem.
+            "relative z-10 px-(--sidebar-row-content-inset) py-1",
             titleGrows ? "min-h-(--sidebar-card-height)" : "h-(--sidebar-card-height)",
           )}
           style={{ "--sidebar-card-height": cardHeight } as CSSProperties}
@@ -2563,12 +2625,12 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-2.5">
             <span
-              ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
               className={cn(
                 "min-w-0 flex-1 truncate",
                 props.isSettled ? "font-normal" : "font-medium",
                 isRegeneratingTitle
-                  ? "relative text-muted-foreground"
+                  ? // Fork: dims in place, without upstream's repainting shimmer.
+                    "text-muted-foreground"
                   : props.isSettled && !props.isHighlighted && !props.isRouteActive
                     ? "text-secondary-label/70 group-hover/sidebar-row:text-foreground"
                     : "text-foreground",
@@ -2576,9 +2638,6 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               dir={textDirection(thread.title)}
             >
               {thread.title}
-              {isRegeneratingTitle ? (
-                <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
-              ) : null}
             </span>
             <span id={`${props.resultId}-pr`} className="contents">
               <ThreadSearchPullRequestNumber

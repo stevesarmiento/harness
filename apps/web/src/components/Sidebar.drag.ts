@@ -197,6 +197,8 @@ export function createSidebarSortingStrategy(input: {
   snoozedThreadCount?: number;
   cardHeight?: number;
   slimHeight?: number;
+  /** Fork: unscaled card / slim row heights (px) of the rendering sidebar. */
+  restingRowHeights?: { card: number; slim: number };
 }): SortingStrategy {
   if (input.enabled === false) return () => stationary;
   const { items } = input;
@@ -259,10 +261,16 @@ export function createSidebarSortingStrategy(input: {
         );
       if (!block.includes(item) && !emptied) groups[item.section].push(item);
     }
+    // Fork: callers with other row designs (Forma's compact rows) pass their
+    // own resting heights so the measured scale stays the root font scale.
+    const baseCardHeight = input.restingRowHeights?.card ?? 82;
+    const baseSlimHeight = input.restingRowHeights?.slim ?? 36;
     const scale =
-      slimHeight !== undefined ? slimHeight / 36 : (headerScale ?? (cardHeight ?? 82) / 82);
-    cardHeight ??= 82 * scale;
-    slimHeight ??= 36 * scale;
+      slimHeight !== undefined
+        ? slimHeight / baseSlimHeight
+        : (headerScale ?? (cardHeight ?? baseCardHeight) / baseCardHeight);
+    cardHeight ??= baseCardHeight * scale;
+    slimHeight ??= baseSlimHeight * scale;
     const group = groups[target.section];
     const order = target.section === "settled" ? input.settledOrder : target.rows;
     const ranks = new Map(order.map((key, index) => [key, index]));

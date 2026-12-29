@@ -31,6 +31,7 @@ import { serverEnvironment } from "../../state/server";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { memo, use, useState, type ReactNode } from "react";
+import { APP_BASE_NAME } from "~/branding";
 import {
   createMessageAttachmentPreviewProjector,
   selectMessageImageResources,
@@ -52,9 +53,10 @@ import {
   MessagesSquareIcon,
   MonitorUpIcon,
   Redo2Icon,
-  PencilIcon,
-  LinkIcon,
+  Undo2Icon,
 } from "lucide-react";
+// Fork: MessageCopyButton takes a component icon (Forma's SF Symbols set).
+import { IconLink as LinkIcon } from "symbols-react";
 import { Button } from "../ui/button";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { FreshSessionRow, useModelSwitchNote } from "./V2LifecycleRow";
@@ -70,7 +72,7 @@ import {
   SNAP_SHOT_ATTACHMENT_FRAME_CLASS,
   SnapShotAttachmentDetails,
 } from "./SnapShotAttachmentDetails";
-import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
+import { GuestMessageName } from "./guestMessageStyle";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -92,8 +94,8 @@ import {
 import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
 import type { ChatMarkdownContextReference } from "../ChatMarkdown";
 import { cn } from "~/lib/utils";
+import { MICRO_FADE_MOTION_CLASS_NAME } from "~/lib/motion";
 import { markdownProseDirection, textDirection } from "~/textDirection";
-import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { WorkflowOpeningBlock } from "./WorkflowOpeningBlock";
 import { useTallEnoughToFold } from "./useTallEnoughToFold";
@@ -102,7 +104,6 @@ import {
   MESSAGE_HEADING_LEVEL,
   MessageAuthorHeading,
   OwnerMessageAuthorContext,
-  TimelineRowTimestamp,
 } from "./TimelineRowParts";
 import { loneVideoFrame } from "@t3tools/client-runtime/lone-video-frame";
 import { linkPastedSecretReferences } from "@t3tools/client-runtime/secret-request";
@@ -119,9 +120,11 @@ import {
 } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-// Drawn inside the media so dark screenshots keep an edge on the dark background.
-const MEDIA_EDGE_CLASS_NAME =
-  "relative after:pointer-events-none after:absolute after:inset-0 after:z-10 after:rounded-[inherit] after:ring-1 after:ring-inset after:ring-black/9 dark:after:ring-white/12";
+// Fork: Forma's full-width user message card and the frame its media and file cards share.
+const USER_MESSAGE_CARD_CLASS_NAME = "relative w-full rounded-xl border border-border/80 shadow-sm";
+const MEDIA_FRAME_CLASS_NAME = "border border-border/80";
+// Forma's settings-driven UI type scale (`text-ui-*`) for timeline metadata.
+const USER_MESSAGE_TIMESTAMP_CLASS_NAME = "text-ui-2xs text-muted-foreground/70 tabular-nums";
 
 // Attachments carry no dimensions, so the frame keeps its 192px reservation until the image
 // loads. Most screenshots fill that height; only a short image that loads on screen shrinks it.
@@ -170,10 +173,7 @@ function LoneMessageImage({
 }
 
 // A scroller's own border-radius does not clip its classic scrollbar; an ancestor's clip does.
-const FOLDED_BODY_CLIP_CLASS_NAME = "overflow-hidden rounded-b-2xl";
-
-const BUBBLE_CHIP_CLASS_NAME =
-  "[&_[data-slot=context-chip]]:[--context-chip-message-ink:var(--context-chip-message)]";
+const FOLDED_BODY_CLIP_CLASS_NAME = "overflow-hidden rounded-b-xl";
 
 function UserFileCard({
   file,
@@ -194,7 +194,7 @@ function UserFileCard({
     gt({ context: "file type badge when the name has no extension" })`File`;
   const identity = (
     <>
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-background/60">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary">
         <PierreEntryIcon pathValue={file.name} kind="file" theme={ctx.resolvedTheme} />
       </span>
       <span className="min-w-0 flex-1">
@@ -221,7 +221,8 @@ function UserFileCard({
     <div
       data-markdown-copy={copyMarkdown}
       className={cn(
-        "flex w-64 max-w-full items-center gap-1 rounded-2xl bg-message py-2 ps-2 pe-1 text-message-foreground",
+        MEDIA_FRAME_CLASS_NAME,
+        "flex w-64 max-w-full items-center gap-1 rounded-lg bg-background/60 py-2 ps-2 pe-1",
         className,
       )}
     >
@@ -238,7 +239,7 @@ function UserFileCard({
             type="button"
             aria-label={gt`Preview ${{ label }}`}
             onClick={() => ctx.onFileOpen(file)}
-            className="group/file focus-visible:ring-ring/70 flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-none"
+            className="group/file focus-visible:ring-ring/70 flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-none"
           >
             {identity}
           </button>
@@ -320,14 +321,10 @@ function UserFileCards({
 
 function UserVideoAttachment({
   file,
-  standalone = false,
   lone = false,
-  cornerClassName,
 }: {
   readonly file: ChatFileAttachment;
-  readonly standalone?: boolean;
   readonly lone?: boolean;
-  readonly cornerClassName?: string | undefined;
 }) {
   const ctx = use(TimelineRowCtx);
   const [natural, setNatural] = useState<{
@@ -352,11 +349,9 @@ function UserVideoAttachment({
     return (
       <div
         className={cn(
-          "flex aspect-[4/3] w-full items-center justify-center bg-black px-2 py-3 text-center text-2xs text-white/70",
+          MEDIA_FRAME_CLASS_NAME,
+          "flex aspect-[4/3] w-full items-center justify-center rounded-lg bg-black px-2 py-3 text-center text-2xs text-white/70",
           lone && "w-80 max-w-full",
-          standalone
-            ? cn(MEDIA_EDGE_CLASS_NAME, "rounded-2xl", cornerClassName)
-            : "rounded-lg border border-border/80",
         )}
       >
         {file.name}
@@ -364,6 +359,8 @@ function UserVideoAttachment({
     );
   }
 
+  // Fork: videos use the card's media frame; a lone one frames its measured shape below.
+  const frameClassName = lone ? undefined : cn(MEDIA_FRAME_CLASS_NAME, "rounded-lg");
   const player = (
     <MediaVideoPlayer
       src={src}
@@ -392,23 +389,19 @@ function UserVideoAttachment({
       videoClassName={cn(
         "aspect-auto size-full",
         frame && "bg-transparent object-scale-down",
-        !standalone && "rounded-lg border border-border/80",
+        frameClassName,
       )}
-      stateClassName={cn(
-        "aspect-auto min-h-full bg-black text-white",
-        !standalone && "rounded-lg border border-border/80",
-      )}
+      stateClassName={cn("aspect-auto min-h-full bg-black text-white", frameClassName)}
       onRetry={asset ? refreshAssetUrl : undefined}
       actionsSource={asset ? { kind: "video", name: file.name, src, asset } : undefined}
     />
   );
-  return standalone ? (
+  return lone ? (
     <div
       className={cn(
-        MEDIA_EDGE_CLASS_NAME,
-        "overflow-hidden rounded-2xl",
-        cornerClassName,
-        lone && (frame ? "max-w-full" : "w-80 max-w-full"),
+        MEDIA_FRAME_CLASS_NAME,
+        "overflow-hidden rounded-lg",
+        frame ? "max-w-full" : "w-80 max-w-full",
       )}
       style={
         frame
@@ -530,6 +523,7 @@ function AutomationMessageRow({
 }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
+  const m = useMessages();
   const [expanded, setExpanded] = useState(false);
   const revealRef = findRevealRef(() => setExpanded(true));
   const { text, scheduledTaskId } = resolveUserMessagePresentation(row.message);
@@ -544,15 +538,15 @@ function AutomationMessageRow({
   const bodyMounted = expanded || ctx.findActive;
 
   return (
-    <div className="group flex flex-col items-end gap-1" data-user-message-attribution="automation">
+    <div
+      className="group flex flex-col items-end gap-1 px-0.5"
+      data-user-message-attribution="automation"
+    >
       <UserMessageDeliveryMarker row={row} />
+      {/* Fork: Forma's card holds the folded automation prompt. */}
       <div
-        className={cn(
-          "min-w-0 max-w-[80%] rounded-2xl bg-message text-message-foreground",
-          BUBBLE_CHIP_CLASS_NAME,
-          expanded && "w-full",
-        )}
-        data-user-message-bubble=""
+        className={cn(USER_MESSAGE_CARD_CLASS_NAME, "bg-secondary/95")}
+        data-user-message-card="true"
       >
         <MessageAuthorHeading>{gt`Automation`}</MessageAuthorHeading>
         <FoldedMessageHeader
@@ -569,7 +563,7 @@ function AutomationMessageRow({
             <div
               ref={revealRef}
               hidden={!expanded}
-              className={cn("px-3 pb-3", !ctx.findActive && "max-h-96 overflow-auto")}
+              className={cn("px-4 pb-3", !ctx.findActive && "max-h-96 overflow-auto")}
               data-thread-find-text="true"
             >
               <UserMessageBody text={text} skills={ctx.skills} markdownCwd={ctx.markdownCwd} />
@@ -579,7 +573,7 @@ function AutomationMessageRow({
       </div>
       {note ? <div className="flex max-w-full justify-end pe-1">{note}</div> : null}
       {expanded ? (
-        <div className={cn("flex w-full max-w-[80%] justify-end pe-1", ACTIONS_REVEAL_CLASS_NAME)}>
+        <div className={cn("flex w-full items-center justify-end pe-1", ACTIONS_REVEAL_CLASS_NAME)}>
           <div className="flex shrink-0 items-center gap-2">
             {scheduledTaskId ? (
               <Link
@@ -590,22 +584,30 @@ function AutomationMessageRow({
                 <T>Open automation</T>
               </Link>
             ) : null}
-            <TimelineRowTimestamp
-              createdAt={row.message.createdAt}
-              timestampFormat={ctx.timestampFormat}
-              alwaysVisible
-            />
-            <div className="flex items-center gap-0.5">
+            <SharedTooltipTrigger
+              render={<p className={USER_MESSAGE_TIMESTAMP_CLASS_NAME} />}
+              label={formatChatTimestampTooltip(row.message.createdAt, ctx.timestampFormat, m)}
+            >
+              {formatDayAwareTimestamp(
+                row.message.createdAt,
+                ctx.timestampFormat,
+                undefined,
+                undefined,
+                m,
+              )}
+            </SharedTooltipTrigger>
+            <div className="flex items-center gap-1.5">
               {typeof revertTurnCount === "number" && (
                 <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
               )}
-              <MessageCopyButton text={text} variant="ghost" />
+              <MessageCopyButton text={text} size="icon-xs" variant="subtle" />
               {promptLink !== null && (
                 <MessageCopyButton
                   text={promptLink}
                   label={gt`Copy prompt link`}
                   icon={LinkIcon}
-                  variant="ghost"
+                  size="icon-xs"
+                  variant="subtle"
                 />
               )}
             </div>
@@ -654,9 +656,10 @@ export function FoldedMessageHeader(props: {
       data-scroll-anchor-ignore
       onClick={props.onToggle}
       className={cn(
-        "flex min-w-0 items-center gap-1.5 rounded-2xl py-2 pr-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring",
+        // Fork: Forma card radius and padding.
+        "flex min-w-0 items-center gap-1.5 rounded-xl py-2.5 pr-4 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring",
         // Beside a link, it still takes clicks anywhere else on the row.
-        props.onOpenLabel ? "flex-1 before:absolute before:inset-0" : "w-full pl-3",
+        props.onOpenLabel ? "flex-1 before:absolute before:inset-0" : "w-full pl-4",
       )}
     >
       {props.onOpenLabel ? null : (
@@ -681,7 +684,7 @@ export function FoldedMessageHeader(props: {
   );
   if (!props.onOpenLabel) return toggle;
   return (
-    <div className="relative flex w-full min-w-0 items-center gap-1.5 pl-3 text-sm">
+    <div className="relative flex w-full min-w-0 items-center gap-1.5 pl-4 text-sm">
       {icon}
       <SharedTooltipTrigger
         render={
@@ -715,7 +718,6 @@ function UserTimelineRow({
   const gt = useGT();
   const m = useMessages();
   const { onImageExpand, onFileOpen } = ctx;
-  const coarsePointer = useMediaQuery({ pointer: "coarse" });
   const sender = messageSenderReference(row.message);
   const senderRef =
     sender === null ? null : threadReferenceRef(sender, ctx.activeThreadEnvironmentId);
@@ -748,7 +750,7 @@ function UserTimelineRow({
   const userMessage = resolveUserMessagePresentation(row.message);
   const ownerAuthor =
     use(OwnerMessageAuthorContext) ?? gt({ context: "author of the user's own message" })`You`;
-  const author = userMessage.attribution === "t3code" ? "T3 Code" : ownerAuthor;
+  const author = userMessage.attribution === "t3code" ? APP_BASE_NAME : ownerAuthor;
   // Messages from other agents fold to one line so the user's own messages stay easy to find.
   const folded = userMessage.attribution === "agent";
   const [expanded, setExpanded] = useState(false);
@@ -799,7 +801,7 @@ function UserTimelineRow({
   );
   const regularImages = userImages.filter((image) => !isAnnotationScreenshot(image));
   const unchippedFiles = otherUserFiles.filter((file) => !chippedAttachmentIds.has(file.id));
-  // Images or videos sent without words show as media, not as a bubble around them.
+  // Images or videos sent without words fill the card on their own, with no text below.
   const mediaOnly =
     !folded &&
     userMessage.attribution !== "guest" &&
@@ -808,28 +810,17 @@ function UserTimelineRow({
     unchippedFiles.length === 0 &&
     unknownAttachments.length === 0 &&
     regularImages.length + userVideos.length > 0;
-  // Media sent with words sits above the bubble as its own shape, like a chat app.
-  const mediaAboveText =
-    !folded &&
-    userMessage.attribution !== "guest" &&
-    !mediaOnly &&
-    regularImages.length + userVideos.length > 0;
-  const standaloneMedia = mediaOnly || mediaAboveText;
+  // Fork: media always sits inside Forma's card, so only the fold decides its shape.
   // A lone image or video keeps its own shape; a 4:3 frame letterboxes or crops wide clips.
-  const loneImage = standaloneMedia && userVideos.length === 0 && regularImages.length === 1;
-  const loneVideo = standaloneMedia && regularImages.length === 0 && userVideos.length === 1;
-  // Several images share one rounded shape, split by hairlines.
+  const loneImage = !folded && userVideos.length === 0 && regularImages.length === 1;
+  const loneVideo = !folded && regularImages.length === 0 && userVideos.length === 1;
+  // Several images share one rounded frame, split by hairlines.
   const collage =
-    standaloneMedia &&
+    !folded &&
     userVideos.length === 0 &&
     regularImages.length > 1 &&
     regularImages.every((image) => image.source?.kind !== "snap-shot");
-  // Corners that touch the bubble or a neighbouring message tighten, like the bubble's.
-  const mediaCornerClassName = cn(
-    row.groupedWithPrevious && "rounded-tr-md",
-    (mediaAboveText || row.groupedWithNext) && "rounded-br-md",
-  );
-  // Files sent without words show as cards, not as a bubble around a name chip.
+  // Files sent without words show as cards, not as a name chip in prose.
   const fileCardsOnly =
     !folded &&
     userMessage.attribution !== "guest" &&
@@ -859,8 +850,8 @@ function UserTimelineRow({
         ? ""
         : reference.label,
     ).trim() === "";
-  // Files sent with words sit above the bubble as cards, as media does; the words keep their names.
-  const filesAboveText =
+  // Fork: files sent with words lead the card as cards, as media does; the words keep their names.
+  const fileCardsWithText =
     !folded &&
     userMessage.attribution !== "guest" &&
     !fileCardsOnly &&
@@ -1001,28 +992,30 @@ function UserTimelineRow({
     );
   };
 
+  // Fork: media sits at the top of Forma's card in the card's own frame language
+  // (hairline border, lg radius); upstream's lone, collage and snapshot shapes stay.
   const mediaBlock =
     regularImages.length > 0 || userVideos.length > 0 ? (
       <div
         className={cn(
           "grid",
-          !standaloneMedia
-            ? "mb-2 max-w-[210px] grid-cols-2 gap-2"
-            : loneImage
-              ? "max-w-full"
-              : loneVideo
-                ? "block min-w-0 max-w-full"
-                : collage
-                  ? cn(
-                      MEDIA_EDGE_CLASS_NAME,
-                      "w-80 max-w-full gap-px overflow-hidden rounded-2xl bg-black/9 dark:bg-white/12",
-                      mediaCornerClassName,
-                      regularImages.length === 2
-                        ? "auto-rows-[12rem] grid-cols-2"
-                        : regularImages.length === 3
-                          ? "auto-rows-[calc(6rem-0.5px)] grid-cols-[3fr_2fr]"
-                          : "auto-rows-[6rem] grid-cols-2",
-                    )
+          !mediaOnly && "mb-2",
+          loneImage
+            ? "max-w-full"
+            : loneVideo
+              ? "block min-w-0 max-w-full"
+              : collage
+                ? cn(
+                    MEDIA_FRAME_CLASS_NAME,
+                    "w-80 max-w-full gap-px overflow-hidden rounded-lg bg-border/80",
+                    regularImages.length === 2
+                      ? "auto-rows-[12rem] grid-cols-2"
+                      : regularImages.length === 3
+                        ? "auto-rows-[calc(6rem-0.5px)] grid-cols-[3fr_2fr]"
+                        : "auto-rows-[6rem] grid-cols-2",
+                  )
+                : regularImages.length + userVideos.length === 1
+                  ? "w-80 max-w-full"
                   : "w-80 max-w-full grid-cols-2 gap-2",
         )}
       >
@@ -1032,18 +1025,9 @@ function UserTimelineRow({
             className={cn(
               "bg-background/70",
               image.source?.kind === "snap-shot" && image.previewUrl
-                ? cn(
-                    "col-span-2",
-                    standaloneMedia
-                      ? cn(
-                          MEDIA_EDGE_CLASS_NAME,
-                          "min-h-16 justify-self-end overflow-hidden rounded-2xl",
-                          loneImage && mediaCornerClassName,
-                        )
-                      : SNAP_SHOT_ATTACHMENT_FRAME_CLASS,
-                  )
+                ? cn("col-span-2", SNAP_SHOT_ATTACHMENT_FRAME_CLASS)
                 : loneImage
-                  ? cn(MEDIA_EDGE_CLASS_NAME, "overflow-hidden rounded-2xl", mediaCornerClassName)
+                  ? cn(MEDIA_FRAME_CLASS_NAME, "w-fit max-w-full overflow-hidden rounded-lg")
                   : collage
                     ? cn(
                         "overflow-hidden bg-background",
@@ -1053,9 +1037,7 @@ function UserTimelineRow({
                           index === regularImages.length - 1 &&
                           "col-span-2",
                       )
-                    : standaloneMedia
-                      ? cn(MEDIA_EDGE_CLASS_NAME, "aspect-[4/3] overflow-hidden rounded-2xl")
-                      : "aspect-[4/3] overflow-hidden rounded-lg border border-border/80",
+                    : cn(MEDIA_FRAME_CLASS_NAME, "aspect-[4/3] overflow-hidden rounded-lg"),
             )}
           >
             {image.previewUrl ? (
@@ -1086,7 +1068,7 @@ function UserTimelineRow({
                     loading="lazy"
                     className={cn(
                       "block transform-gpu",
-                      standaloneMedia && image.source?.kind === "snap-shot"
+                      image.source?.kind === "snap-shot"
                         ? "h-auto max-h-48 w-auto min-w-24 max-w-full object-contain"
                         : "size-full object-cover",
                     )}
@@ -1117,26 +1099,17 @@ function UserTimelineRow({
             // The sent copy gets a new id; a lone video keeps its measured frame through that swap.
             key={loneVideo ? "lone" : file.id}
             file={file}
-            standalone={standaloneMedia}
             lone={loneVideo}
-            cornerClassName={loneVideo ? mediaCornerClassName : undefined}
           />
         ))}
       </div>
     ) : null;
 
-  // Touch shows actions all the time, and narrow lanes have no room beside the
-  // bubble, so both keep the actions on their own line.
-  const floatActions = row.groupedWithNext === true && !coarsePointer;
+  // Fork: Forma puts the timestamp and actions under the card, fading in on hover.
   const messageActions = (
-    <div
-      className={cn(
-        "flex items-center justify-end gap-x-2 gap-y-0.5",
-        floatActions ? "flex-wrap" : "shrink-0",
-      )}
-    >
+    <div className="flex shrink-0 items-center gap-2">
       <SharedTooltipTrigger
-        render={<p className="text-muted-foreground text-xs tabular-nums" />}
+        render={<p className={USER_MESSAGE_TIMESTAMP_CLASS_NAME} />}
         label={formatChatTimestampTooltip(row.message.createdAt, ctx.timestampFormat, m)}
       >
         {formatDayAwareTimestamp(
@@ -1147,7 +1120,7 @@ function UserTimelineRow({
           m,
         )}
       </SharedTooltipTrigger>
-      <div className={cn("flex items-center gap-0.5", floatActions && "flex-wrap justify-end")}>
+      <div className="flex items-center gap-1.5">
         {typeof revertTurnCount === "number" && (
           <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
         )}
@@ -1161,7 +1134,8 @@ function UserTimelineRow({
                   },
                 }
               : {})}
-            variant="ghost"
+            size="icon-xs"
+            variant="subtle"
           />
         )}
         {promptLink !== null && (
@@ -1169,7 +1143,8 @@ function UserTimelineRow({
             text={promptLink}
             label={gt`Copy prompt link`}
             icon={LinkIcon}
-            variant="ghost"
+            size="icon-xs"
+            variant="subtle"
           />
         )}
       </div>
@@ -1179,9 +1154,8 @@ function UserTimelineRow({
     !folded || expanded ? (
       <div
         className={cn(
-          "flex justify-end",
-          note ? "max-w-full shrink-0" : "w-full max-w-[80%] pe-1",
-          floatActions && "@min-[37rem]:hidden",
+          "flex items-center justify-end",
+          note ? "max-w-full shrink-0" : "w-full pe-1",
           ACTIONS_REVEAL_CLASS_NAME,
         )}
       >
@@ -1190,7 +1164,7 @@ function UserTimelineRow({
     ) : null;
   return (
     <div
-      className="group @container flex flex-col items-end gap-1"
+      className="group flex flex-col items-end gap-1 px-0.5"
       data-user-message-attribution={folded ? "agent" : undefined}
     >
       {userMessage.attribution === "t3code" ? (
@@ -1198,7 +1172,9 @@ function UserTimelineRow({
           className="me-1 text-2xs text-muted-foreground/70"
           data-user-message-attribution="t3code"
         >
-          <T>Sent by T3 Code</T>
+          <T>
+            Sent by <Var>{APP_BASE_NAME}</Var>
+          </T>
         </p>
       ) : null}
       {/* The row's heading already names the guest for screen readers. */}
@@ -1208,50 +1184,23 @@ function UserTimelineRow({
         </div>
       ) : null}
       <UserMessageDeliveryMarker row={row} />
-      {mediaAboveText ? (
-        <div className="flex max-w-[80%] justify-end">
-          {/* The heading leads the media so screen readers reach it before the images. */}
-          <MessageAuthorHeading>{author}</MessageAuthorHeading>
-          {mediaBlock}
-        </div>
-      ) : null}
-      {filesAboveText ? (
-        <div
-          className="flex max-w-[80%] flex-col items-end gap-1"
-          onCopyCapture={onBodyCopyCapture}
-        >
-          {mediaAboveText ? null : <MessageAuthorHeading>{author}</MessageAuthorHeading>}
-          <UserFileCards
-            files={otherUserFiles}
-            copyMarkdownFor={fileCopyMarkdown}
-            lastCardClassName="rounded-br-md"
-          />
-        </div>
-      ) : null}
+      {/* Fork: Forma's full-width user message card; media and file cards lead it. */}
       <div
         className={cn(
-          "relative min-w-0 max-w-[80%] rounded-2xl text-message-foreground",
-          (mediaAboveText || filesAboveText || row.groupedWithPrevious) && "rounded-tr-md",
-          row.groupedWithNext && "rounded-br-md",
-          BUBBLE_CHIP_CLASS_NAME,
-          userMessage.attribution === "guest"
-            ? guestBubbleClassName(false)
-            : !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message",
-          !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "p-3",
-          folded && expanded && "w-full",
+          USER_MESSAGE_CARD_CLASS_NAME,
+          userMessage.attribution === "guest" ? "bg-guest-surface" : "bg-secondary/95",
+          !folded && "px-4 py-3",
         )}
-        data-user-message-bubble=""
+        data-user-message-card="true"
       >
         {/* Outside the fold so a collapsed message still has a heading to navigate to. */}
-        {mediaAboveText || filesAboveText ? null : (
-          <MessageAuthorHeading>
-            {folded
-              ? senderLabel
-              : userMessage.guestName === undefined
-                ? author
-                : gt`${{ name: userMessage.guestName }} (guest)`}
-          </MessageAuthorHeading>
-        )}
+        <MessageAuthorHeading>
+          {folded
+            ? senderLabel
+            : userMessage.guestName === undefined
+              ? author
+              : gt`${{ name: userMessage.guestName }} (guest)`}
+        </MessageAuthorHeading>
         {folded ? (
           <FoldedMessageHeader
             icon={MessagesSquareIcon}
@@ -1275,11 +1224,19 @@ function UserTimelineRow({
               hidden={folded && !expanded}
               dir={markdownProseDirection(resolvedContext.text)}
               className={cn(
-                folded && "px-3 pb-3",
+                folded && "px-4 pb-3",
                 folded && !ctx.findActive && "max-h-96 overflow-auto",
               )}
             >
-              {!mediaAboveText && mediaBlock}
+              {mediaBlock}
+              {fileCardsOnly || fileCardsWithText ? (
+                <div
+                  className={cn("flex flex-col items-start gap-1", fileCardsWithText && "mb-2")}
+                  onCopyCapture={onBodyCopyCapture}
+                >
+                  <UserFileCards files={otherUserFiles} copyMarkdownFor={fileCopyMarkdown} />
+                </div>
+              ) : null}
               {userAudio.length > 0 ? (
                 <div className={cn("flex max-w-full flex-col gap-1", !audioOnly && "mb-2")}>
                   {userAudio.map((file) => (
@@ -1305,15 +1262,11 @@ function UserTimelineRow({
                   ))}
                 </div>
               ) : null}
-              {fileCardsOnly ? (
-                <div className="flex flex-col items-end gap-1" onCopyCapture={onBodyCopyCapture}>
-                  <UserFileCards files={otherUserFiles} copyMarkdownFor={fileCopyMarkdown} />
-                </div>
-              ) : null}
               {!fileCardsOnly &&
-              ((!filesAboveText && unchippedFiles.length > 0) || unknownAttachments.length > 0) ? (
+              ((!fileCardsWithText && unchippedFiles.length > 0) ||
+                unknownAttachments.length > 0) ? (
                 <div className="mb-2 flex flex-col gap-1">
-                  {(filesAboveText ? [] : unchippedFiles).map((file) => {
+                  {(fileCardsWithText ? [] : unchippedFiles).map((file) => {
                     const pastedText = file.source?._tag === "pasted-text";
                     const label = userMessageFileLabel(file, m);
                     const fileIdentity = (
@@ -1400,7 +1353,7 @@ function UserTimelineRow({
                   ))}
                 </div>
               ) : null}
-              {fileCardsOnly || audioOnly ? null : (
+              {fileCardsOnly || audioOnly || mediaOnly ? null : (
                 <div onCopyCapture={onBodyCopyCapture}>
                   <CollapsibleUserMessageBody
                     text={body.text}
@@ -1415,19 +1368,9 @@ function UserTimelineRow({
             </div>
           </div>
         ) : null}
-        {floatActions ? (
-          <div
-            className={cn(
-              "absolute end-full top-1/2 me-2 hidden w-max max-w-[calc(20cqw-0.5rem)] -translate-y-1/2 @min-[37rem]:flex",
-              ACTIONS_REVEAL_CLASS_NAME,
-            )}
-          >
-            {messageActions}
-          </div>
-        ) : null}
       </div>
       {note ? (
-        <div className="flex w-full max-w-[80%] min-w-0 flex-wrap-reverse items-center justify-end gap-x-2 pe-1">
+        <div className="flex w-full min-w-0 flex-wrap-reverse items-center justify-end gap-x-2 pe-1">
           {footerActions}
           {note}
         </div>
@@ -1438,9 +1381,12 @@ function UserTimelineRow({
   );
 }
 
+// Fork: Forma's hover reveal for message actions (micro fade, always on for touch).
 // An open tooltip sets aria-describedby on its trigger; hovering its portaled popup ends group-hover.
-const ACTIONS_REVEAL_CLASS_NAME =
-  "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100 has-[[aria-describedby]]:opacity-100";
+const ACTIONS_REVEAL_CLASS_NAME = cn(
+  "tabular-nums opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100 has-[[aria-describedby]]:opacity-100",
+  MICRO_FADE_MOTION_CLASS_NAME,
+);
 
 function UserMessageDeliveryMarker({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const gt = useGT();
@@ -1503,8 +1449,9 @@ function RevertUserMessageButton({
       render={
         <Button
           type="button"
-          size="xs"
-          variant="ghost"
+          // Fork: Forma's quiet outlined icon action.
+          size="icon-xs"
+          variant="subtle-outline"
           disabled={activity.isRevertingCheckpoint || activity.isWorking}
           onClick={() => ctx.onRevertToTurnCount(turnCount, messageId)}
           aria-label={gt`Edit from here`}
@@ -1516,7 +1463,7 @@ function RevertUserMessageButton({
         </>
       }
     >
-      <PencilIcon className="size-3" />
+      <Undo2Icon className="size-3" />
     </SharedTooltipTrigger>
   );
 }

@@ -8,10 +8,22 @@ import type {
   FilesystemGetMetadataResult,
 } from "@t3tools/contracts/filesystem";
 import type {
+  ProjectCreateDirectoryInput,
+  ProjectCreateDirectoryResult,
+  ProjectDeleteEntryInput,
+  ProjectDeleteEntryResult,
   ProjectReadFileInput,
   ProjectReadFileResult,
+  ProjectRenameEntryInput,
+  ProjectRenameEntryResult,
   ProjectWriteFileInput,
   ProjectWriteFileResult,
+} from "@t3tools/contracts/project";
+// Fork: workspace entry mutations back the Forma file panel.
+import {
+  ProjectCreateDirectoryError,
+  ProjectDeleteEntryError,
+  ProjectRenameEntryError,
 } from "@t3tools/contracts/project";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
@@ -33,6 +45,7 @@ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
+import * as WorkspaceProtectedPaths from "./WorkspaceProtectedPaths.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
 
@@ -45,6 +58,9 @@ const SAVE_COMPARE_MAX_BYTES = 8 * PROJECT_READ_FILE_MAX_BYTES;
 const FILE_READ_LANES = 2;
 const FILE_READ_TIMEOUT = "10 seconds";
 const decodeBase64 = Schema.decodeUnknownSync(Schema.Uint8ArrayFromBase64);
+
+const hasNodeErrorCode = (cause: unknown, code: string) =>
+  (cause as NodeJS.ErrnoException | null)?.code === code;
 
 // NTFS reaches .git through trailing dots/spaces, stream suffixes and GIT~1; compare uppercased names.
 const isGitMetadataName = (segment: string) => {
@@ -147,11 +163,26 @@ export class WorkspaceFileChangedError extends Schema.TaggedError<WorkspaceFileC
   }
 }
 
+// Fork: the target is under a protected location while Settings > Safety "Protected paths" is on.
+export class WorkspaceProtectedPathError extends Schema.TaggedError<WorkspaceProtectedPathError>()(
+  "WorkspaceProtectedPathError",
+  {
+    workspaceRoot: Schema.String,
+    relativePath: Schema.String,
+    resolvedPath: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Workspace path '${this.relativePath}' in '${this.workspaceRoot}' is protected by Forma safety settings.`;
+  }
+}
+
 export const WorkspaceFileSystemError = Schema.Union([
   WorkspaceFileSystemOperationError,
   WorkspaceFilePathEscapeError,
   WorkspacePathNotFileError,
   WorkspaceBinaryFileError,
+  WorkspaceProtectedPathError,
 ]);
 export type WorkspaceFileSystemError = typeof WorkspaceFileSystemError.Type;
 
@@ -177,6 +208,25 @@ export class WorkspaceFileSystem extends Context.Service<
       | WorkspaceFileChangedError
       | WorkspacePaths.WorkspacePathOutsideRootError
       | KnownWorkspaces.UnknownWorkspaceError
+    >;
+    // Fork: entry mutations write inside a known workspace only, like writeFile.
+    readonly createDirectory: (
+      input: ProjectCreateDirectoryInput,
+    ) => Effect.Effect<
+      ProjectCreateDirectoryResult,
+      ProjectCreateDirectoryError | WorkspacePaths.WorkspacePathOutsideRootError
+    >;
+    readonly renameEntry: (
+      input: ProjectRenameEntryInput,
+    ) => Effect.Effect<
+      ProjectRenameEntryResult,
+      ProjectRenameEntryError | WorkspacePaths.WorkspacePathOutsideRootError
+    >;
+    readonly deleteEntry: (
+      input: ProjectDeleteEntryInput,
+    ) => Effect.Effect<
+      ProjectDeleteEntryResult,
+      ProjectDeleteEntryError | WorkspacePaths.WorkspacePathOutsideRootError
     >;
   }
 >()("t3/workspace/WorkspaceFileSystem") {}
@@ -275,6 +325,70 @@ export const make = Effect.gen(function* () {
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const knownWorkspaces = yield* KnownWorkspaces.KnownWorkspaces;
   const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+  // Fork: protected paths (Settings > Safety).
+  const protectedPaths = yield* WorkspaceProtectedPaths.makeProtectedPathsGuard;
+
+  const failIfTargetBlocked = Effect.fn("WorkspaceFileSystem.failIfTargetBlocked")(function* (
+    input: { readonly cwd: string; readonly relativePath: string },
+    absolutePath: string,
+  ) {
+    if (yield* protectedPaths.isPathBlocked(absolutePath)) {
+      return yield* new WorkspaceProtectedPathError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: absolutePath,
+      });
+    }
+  });
+
+  // Rename and delete act on the symlink-free path: it must stay inside the workspace root and
+  // outside protected locations, since a link escape there has a large blast radius.
+  const resolveRealTargetWithinRoot = Effect.fn("WorkspaceFileSystem.resolveRealTargetWithinRoot")(
+    function* (
+      input: { readonly cwd: string; readonly relativePath: string },
+      absolutePath: string,
+    ) {
+      const realWorkspaceRoot = yield* Effect.tryPromise({
+        try: () => NodeFSP.realpath(input.cwd),
+        catch: (cause) =>
+          new WorkspaceFileSystemOperationError({
+            workspaceRoot: input.cwd,
+            relativePath: input.relativePath,
+            resolvedPath: absolutePath,
+            operationPath: input.cwd,
+            operation: "realpath-workspace-root",
+            cause,
+          }),
+      });
+      const realTargetPath = yield* Effect.tryPromise({
+        try: () => NodeFSP.realpath(absolutePath),
+        catch: (cause) =>
+          new WorkspaceFileSystemOperationError({
+            workspaceRoot: input.cwd,
+            relativePath: input.relativePath,
+            resolvedPath: absolutePath,
+            operationPath: absolutePath,
+            operation: "realpath-target",
+            cause,
+          }),
+      });
+      const relativeRealPath = path.relative(realWorkspaceRoot, realTargetPath);
+      if (
+        relativeRealPath.startsWith(`..${path.sep}`) ||
+        relativeRealPath === ".." ||
+        path.isAbsolute(relativeRealPath)
+      ) {
+        return yield* new WorkspaceFilePathEscapeError({
+          workspaceRoot: input.cwd,
+          relativePath: input.relativePath,
+          resolvedWorkspaceRoot: realWorkspaceRoot,
+          resolvedPath: realTargetPath,
+        });
+      }
+      yield* failIfTargetBlocked(input, realTargetPath);
+      return realTargetPath;
+    },
+  );
   const isServerInternalPath = yield* makeIsServerInternalPath;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
@@ -422,6 +536,8 @@ export const make = Effect.gen(function* () {
           () => Effect.succeed(null),
         ),
       );
+      // Fork: absolute host reads still respect the protected-paths guard.
+      if (realTargetPath !== null) yield* failIfTargetBlocked(input, realTargetPath);
       return { relativePath: requestedPath, realTargetPath, outsideRoot: false };
     }
 
@@ -429,6 +545,8 @@ export const make = Effect.gen(function* () {
       workspaceRoot: input.cwd,
       relativePath: input.relativePath,
     });
+    // Fork: refuse a protected path as named, before anything on disk is resolved.
+    yield* failIfTargetBlocked(input, target.absolutePath);
 
     const realWorkspaceRoot = yield* Effect.tryPromise({
       try: () => resolveRealpath(path.resolve(input.cwd)),
@@ -502,6 +620,8 @@ export const make = Effect.gen(function* () {
         resolvedPath: resolved.realTargetPath,
       });
     }
+    // Fork: checked again after links resolve, so a link in the workspace cannot reach a protected location.
+    yield* failIfTargetBlocked(input, resolved.realTargetPath);
     return {
       relativePath: target.relativePath,
       realTargetPath: resolved.exists ? resolved.realTargetPath : null,
@@ -845,6 +965,8 @@ export const make = Effect.gen(function* () {
   )(function* (input) {
     yield* knownWorkspaces.assertContains(input.cwd);
     const target = yield* resolveWriteTarget(input);
+    // Fork: protected paths (Settings > Safety) refuse the write.
+    yield* failIfTargetBlocked(input, target.realTargetPath);
     const save = writeLocks.withLock(target.realTargetPath, saveTarget(input, target));
     // Runs detached, so a client that disconnects does not wait for a disk that hangs. Until the
     // write starts, its interrupt still stops the save.
@@ -859,7 +981,334 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });
+  const createDirectory: WorkspaceFileSystem["Service"]["createDirectory"] = Effect.fn(
+    "WorkspaceFileSystem.createDirectory",
+  )(function* (input) {
+    // Fork: entry mutations follow writeFile and only touch known workspaces.
+    yield* knownWorkspaces.assertContains(input.cwd).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectCreateDirectoryError({
+            cwd: input.cwd,
+            relativePath: input.relativePath,
+            message: cause.message,
+            cause,
+          }),
+      ),
+    );
+    const target = yield* workspacePaths.resolveRelativePathWithinRoot({
+      workspaceRoot: input.cwd,
+      relativePath: input.relativePath,
+    });
+    yield* failIfTargetBlocked(input, target.absolutePath).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectCreateDirectoryError({
+            cwd: input.cwd,
+            relativePath: target.relativePath,
+            message: cause.message,
+            cause,
+          }),
+      ),
+    );
+    if (target.relativePath === "." || target.relativePath.length === 0) {
+      return yield* new ProjectCreateDirectoryError({
+        cwd: input.cwd,
+        relativePath: input.relativePath,
+        message: "The workspace root cannot be created as a child entry.",
+      });
+    }
+
+    yield* Effect.tryPromise({
+      try: async () => {
+        try {
+          await NodeFSP.stat(target.absolutePath);
+          throw new Error("entry-exists");
+        } catch (cause) {
+          if (hasNodeErrorCode(cause, "ENOENT")) return;
+          throw cause;
+        }
+      },
+      catch: (cause) =>
+        new ProjectCreateDirectoryError({
+          cwd: input.cwd,
+          relativePath: target.relativePath,
+          message:
+            cause instanceof Error && cause.message === "entry-exists"
+              ? `Workspace path already exists: ${target.relativePath}`
+              : `Failed to create workspace directory: ${String(cause)}`,
+          cause,
+        }),
+    });
+    yield* Effect.tryPromise({
+      try: () => NodeFSP.mkdir(target.absolutePath, { recursive: true }),
+      catch: (cause) =>
+        new ProjectCreateDirectoryError({
+          cwd: input.cwd,
+          relativePath: target.relativePath,
+          message: `Failed to create workspace directory: ${String(cause)}`,
+          cause,
+        }),
+    });
+    yield* workspaceEntries.refresh(input.cwd);
+    return { relativePath: target.relativePath };
+  });
+
+  const renameEntry: WorkspaceFileSystem["Service"]["renameEntry"] = Effect.fn(
+    "WorkspaceFileSystem.renameEntry",
+  )(function* (input) {
+    yield* knownWorkspaces.assertContains(input.cwd).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectRenameEntryError({
+            cwd: input.cwd,
+            fromRelativePath: input.fromRelativePath,
+            toRelativePath: input.toRelativePath,
+            message: cause.message,
+            cause,
+          }),
+      ),
+    );
+    const source = yield* workspacePaths.resolveRelativePathWithinRoot({
+      workspaceRoot: input.cwd,
+      relativePath: input.fromRelativePath,
+    });
+    const destination = yield* workspacePaths.resolveRelativePathWithinRoot({
+      workspaceRoot: input.cwd,
+      relativePath: input.toRelativePath,
+    });
+    yield* failIfTargetBlocked(
+      { cwd: input.cwd, relativePath: input.fromRelativePath },
+      source.absolutePath,
+    ).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectRenameEntryError({
+            cwd: input.cwd,
+            fromRelativePath: source.relativePath,
+            toRelativePath: destination.relativePath,
+            message: cause.message,
+            cause,
+          }),
+      ),
+    );
+    yield* failIfTargetBlocked(
+      { cwd: input.cwd, relativePath: input.toRelativePath },
+      destination.absolutePath,
+    ).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectRenameEntryError({
+            cwd: input.cwd,
+            fromRelativePath: source.relativePath,
+            toRelativePath: destination.relativePath,
+            message: cause.message,
+            cause,
+          }),
+      ),
+    );
+    if (
+      source.relativePath === destination.relativePath ||
+      source.relativePath === "." ||
+      destination.relativePath === "."
+    ) {
+      return yield* new ProjectRenameEntryError({
+        cwd: input.cwd,
+        fromRelativePath: source.relativePath,
+        toRelativePath: destination.relativePath,
+        message: "The workspace root cannot be renamed.",
+      });
+    }
+
+    const sourceStat = yield* Effect.tryPromise({
+      try: () => NodeFSP.stat(source.absolutePath),
+      catch: (cause) =>
+        new ProjectRenameEntryError({
+          cwd: input.cwd,
+          fromRelativePath: source.relativePath,
+          toRelativePath: destination.relativePath,
+          message: `Failed to inspect workspace path before rename: ${String(cause)}`,
+          cause,
+        }),
+    });
+    const mapRenameGuardError = (cause: { readonly message: string }) =>
+      new ProjectRenameEntryError({
+        cwd: input.cwd,
+        fromRelativePath: source.relativePath,
+        toRelativePath: destination.relativePath,
+        message: cause.message,
+        cause,
+      });
+    // Symlink-escape re-check + protected re-check on the resolved source.
+    const realSourcePath = yield* resolveRealTargetWithinRoot(
+      { cwd: input.cwd, relativePath: input.fromRelativePath },
+      source.absolutePath,
+    ).pipe(Effect.mapError(mapRenameGuardError));
+    // Renaming an unprotected ancestor must not relocate protected locations
+    // nested underneath it.
+    if (sourceStat.isDirectory() && (yield* protectedPaths.hasBlockedDescendants(realSourcePath))) {
+      return yield* new ProjectRenameEntryError({
+        cwd: input.cwd,
+        fromRelativePath: source.relativePath,
+        toRelativePath: destination.relativePath,
+        message: `Workspace path contains protected locations and cannot be renamed: ${source.relativePath}`,
+      });
+    }
+    yield* Effect.tryPromise({
+      try: async () => {
+        try {
+          await NodeFSP.stat(destination.absolutePath);
+          throw new Error("entry-exists");
+        } catch (cause) {
+          if (hasNodeErrorCode(cause, "ENOENT")) return;
+          throw cause;
+        }
+      },
+      catch: (cause) =>
+        new ProjectRenameEntryError({
+          cwd: input.cwd,
+          fromRelativePath: source.relativePath,
+          toRelativePath: destination.relativePath,
+          message:
+            cause instanceof Error && cause.message === "entry-exists"
+              ? `Workspace path already exists: ${destination.relativePath}`
+              : `Failed to validate workspace rename target: ${String(cause)}`,
+          cause,
+        }),
+    });
+    yield* Effect.tryPromise({
+      try: () => NodeFSP.mkdir(path.dirname(destination.absolutePath), { recursive: true }),
+      catch: (cause) =>
+        new ProjectRenameEntryError({
+          cwd: input.cwd,
+          fromRelativePath: source.relativePath,
+          toRelativePath: destination.relativePath,
+          message: `Failed to create rename target parent: ${String(cause)}`,
+          cause,
+        }),
+    });
+    yield* Effect.tryPromise({
+      try: () => NodeFSP.rename(source.absolutePath, destination.absolutePath),
+      catch: (cause) =>
+        new ProjectRenameEntryError({
+          cwd: input.cwd,
+          fromRelativePath: source.relativePath,
+          toRelativePath: destination.relativePath,
+          message: `Failed to rename workspace path: ${String(cause)}`,
+          cause,
+        }),
+    });
+    yield* workspaceEntries.refresh(input.cwd);
+    return {
+      fromRelativePath: source.relativePath,
+      toRelativePath: destination.relativePath,
+      kind: sourceStat.isDirectory() ? "directory" : "file",
+    };
+  });
+
+  const deleteEntry: WorkspaceFileSystem["Service"]["deleteEntry"] = Effect.fn(
+    "WorkspaceFileSystem.deleteEntry",
+  )(function* (input) {
+    yield* knownWorkspaces.assertContains(input.cwd).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectDeleteEntryError({
+            cwd: input.cwd,
+            relativePath: input.relativePath,
+            message: cause.message,
+            cause,
+          }),
+      ),
+    );
+    const target = yield* workspacePaths.resolveRelativePathWithinRoot({
+      workspaceRoot: input.cwd,
+      relativePath: input.relativePath,
+    });
+    if (target.relativePath === "." || target.relativePath.length === 0) {
+      return yield* new ProjectDeleteEntryError({
+        cwd: input.cwd,
+        relativePath: input.relativePath,
+        message: "The workspace root cannot be deleted.",
+      });
+    }
+    yield* failIfTargetBlocked(input, target.absolutePath).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectDeleteEntryError({
+            cwd: input.cwd,
+            relativePath: target.relativePath,
+            message: cause.message,
+            cause,
+          }),
+      ),
+    );
+    const stat = yield* Effect.tryPromise({
+      try: () => NodeFSP.stat(target.absolutePath),
+      catch: (cause) =>
+        new ProjectDeleteEntryError({
+          cwd: input.cwd,
+          relativePath: target.relativePath,
+          message: `Failed to inspect workspace path before delete: ${String(cause)}`,
+          cause,
+        }),
+    });
+    if (stat.isDirectory() && !input.recursive) {
+      return yield* new ProjectDeleteEntryError({
+        cwd: input.cwd,
+        relativePath: target.relativePath,
+        message: `Workspace directory delete requires recursive=true: ${target.relativePath}`,
+      });
+    }
+    // Symlink-escape re-check + protected re-check on the resolved location.
+    const realTargetPath = yield* resolveRealTargetWithinRoot(input, target.absolutePath).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectDeleteEntryError({
+            cwd: input.cwd,
+            relativePath: target.relativePath,
+            message: cause.message,
+            cause,
+          }),
+      ),
+    );
+    // Recursive delete of an unprotected ancestor must not wipe protected
+    // locations nested underneath it (e.g. a workspace above the home dir).
+    if (stat.isDirectory() && (yield* protectedPaths.hasBlockedDescendants(realTargetPath))) {
+      return yield* new ProjectDeleteEntryError({
+        cwd: input.cwd,
+        relativePath: target.relativePath,
+        message: `Workspace path contains protected locations and cannot be deleted: ${target.relativePath}`,
+      });
+    }
+    yield* Effect.tryPromise({
+      try: () =>
+        NodeFSP.rm(target.absolutePath, {
+          recursive: stat.isDirectory(),
+          force: false,
+        }),
+      catch: (cause) =>
+        new ProjectDeleteEntryError({
+          cwd: input.cwd,
+          relativePath: target.relativePath,
+          message: `Failed to delete workspace path: ${String(cause)}`,
+          cause,
+        }),
+    });
+    yield* workspaceEntries.refresh(input.cwd);
+    return {
+      relativePath: target.relativePath,
+      kind: stat.isDirectory() ? "directory" : "file",
+    };
+  });
+
+  return WorkspaceFileSystem.of({
+    getMetadata,
+    readFile,
+    writeFile,
+    createDirectory,
+    renameEntry,
+    deleteEntry,
+  });
 });
 
 export const layer = Layer.effect(WorkspaceFileSystem, make);

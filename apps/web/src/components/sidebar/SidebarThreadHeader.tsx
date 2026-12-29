@@ -1,5 +1,9 @@
+// Fork: Forma's search pill above a label row that names the current scope, so
+// the scope trigger keeps Forma's filter mark instead of a project favicon. The
+// scope picker is passed in; `scopeAnchorRef` lands on the label row so its
+// popup anchors to that width rather than to the small trigger.
 import { useGT } from "gt-react";
-import { SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
+import { PlusIcon, XIcon } from "lucide-react";
 import {
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -7,13 +11,13 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { IconMagnifyingglass as SearchIcon } from "symbols-react";
 import { useStore } from "zustand";
 
-import { cn } from "~/lib/utils";
-import { Button } from "../ui/button";
-import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { textDirection } from "~/textDirection";
+import { NewThreadIcon } from "../icons/custom";
+import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   activeSearchResultIndex,
   searchResultElementId,
@@ -21,8 +25,15 @@ import {
 } from "./SidebarSearchResults";
 
 export interface SidebarThreadHeaderProps {
+  /** Lands on the label row so the scope popup can anchor to its width. */
+  scopeAnchorRef?: RefObject<HTMLDivElement | null>;
+  /** Names the current scope: the scoped project, or "Projects". */
+  scopeLabel: string;
   hasProjects: boolean;
   projectScope: ReactNode;
+  /** Set while a project scope is on: shows the control that clears it. */
+  onClearScope?: (() => void) | undefined;
+  onNewProject: () => void;
   onNewThread: (event: ReactMouseEvent) => void;
   newThreadDisabled: boolean;
   newThreadShortcutLabel: string | null | undefined;
@@ -40,8 +51,12 @@ export interface SidebarThreadHeaderProps {
 }
 
 export function SidebarThreadHeader({
+  scopeAnchorRef,
+  scopeLabel,
   hasProjects,
   projectScope,
+  onClearScope,
+  onNewProject,
   onNewThread,
   newThreadDisabled,
   newThreadShortcutLabel,
@@ -63,9 +78,9 @@ export function SidebarThreadHeader({
     : gt`New thread`;
 
   return (
-    <div className="isolate flex items-center gap-1">
-      <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
-        <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
+    <div className="isolate flex flex-col gap-1">
+      <div className="flex h-9 min-w-0 items-center gap-2 rounded-xl border border-border/60 bg-accent/70 px-2.5 py-1.5 text-muted-foreground/70 shadow-sm/5 transition-colors focus-within:border-border hover:bg-accent/85 hover:text-foreground">
+        <SearchIcon aria-hidden className="size-3.5 shrink-0 fill-current" />
         <SidebarSearchInput
           inputRef={searchInputRef}
           query={searchQuery}
@@ -92,29 +107,49 @@ export function SidebarThreadHeader({
           </Button>
         ) : null}
       </div>
-      <div className="flex shrink-0 items-center">
-        {hasProjects ? projectScope : null}
-        <SidebarHeaderIconButton
-          label={gt`New thread`}
-          tooltip={
-            showNewThreadInProjectHint ? (
-              <span className="flex flex-col gap-0.5">
-                <span>{newThreadLabel}</span>
-                <span className="text-muted-foreground">
-                  {newThreadInProjectShortcutLabel
-                    ? gt`New thread in current project: Shift+click (${{ shortcut: newThreadInProjectShortcutLabel }})`
-                    : gt`New thread in current project: Shift+click`}
-                </span>
-              </span>
-            ) : (
-              newThreadLabel
-            )
-          }
-          disabled={newThreadDisabled}
-          onClick={onNewThread}
+      <div ref={scopeAnchorRef} className="mt-1 flex items-center justify-between gap-2 pl-2 pr-1">
+        <span
+          className="min-w-0 truncate text-ui-2xs font-medium uppercase tracking-wider text-muted-foreground/60"
+          dir={textDirection(scopeLabel) ?? "auto"}
         >
-          <SquarePenIcon />
-        </SidebarHeaderIconButton>
+          {scopeLabel}
+        </span>
+        <div className="flex shrink-0 items-center gap-1">
+          {hasProjects ? (
+            <>
+              {onClearScope ? (
+                <SidebarHeaderIconButton label={gt`Show all projects`} onClick={onClearScope}>
+                  <XIcon className="size-3" />
+                </SidebarHeaderIconButton>
+              ) : null}
+              {projectScope}
+              <SidebarHeaderIconButton label={gt`Add project`} onClick={onNewProject}>
+                <PlusIcon className="size-3.5" />
+              </SidebarHeaderIconButton>
+            </>
+          ) : null}
+          <SidebarHeaderIconButton
+            label={gt`New thread`}
+            tooltip={
+              showNewThreadInProjectHint ? (
+                <span className="flex flex-col gap-0.5">
+                  <span>{newThreadLabel}</span>
+                  <span className="text-muted-foreground">
+                    {newThreadInProjectShortcutLabel
+                      ? gt`New thread in current project: Shift+click (${{ shortcut: newThreadInProjectShortcutLabel }})`
+                      : gt`New thread in current project: Shift+click`}
+                  </span>
+                </span>
+              ) : (
+                newThreadLabel
+              )
+            }
+            disabled={newThreadDisabled}
+            onClick={onNewThread}
+          >
+            <NewThreadIcon className="size-3.5" />
+          </SidebarHeaderIconButton>
+        </div>
       </div>
     </div>
   );
@@ -140,9 +175,10 @@ function SidebarSearchInput({
   );
   const resultsVisible = props.resultKeys.length > 0;
   return (
-    <SidebarInput
+    // Fork: a plain input; the pill owns the field chrome, and the sidebar
+    // input's text-sm would outsize Forma's text-xs search.
+    <input
       ref={inputRef}
-      nativeInput
       type="search"
       dir={textDirection(props.query) ?? "auto"}
       value={props.query}
@@ -158,11 +194,13 @@ function SidebarSearchInput({
       aria-activedescendant={
         resultsVisible && activeIndex >= 0 ? searchResultElementId(activeIndex) : undefined
       }
-      className="min-w-0 flex-1"
+      className="min-w-0 flex-1 bg-transparent p-0 text-xs font-medium leading-normal text-sidebar-foreground outline-none placeholder:text-muted-foreground/70 [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none"
     />
   );
 }
 
+// Fork: Forma's compact size-5 ghost buttons (upstream: 28px sidebar menu
+// buttons); Button carries the coarse-pointer hit area itself.
 export function SidebarHeaderIconButton({
   label,
   tooltip = label,
@@ -175,27 +213,24 @@ export function SidebarHeaderIconButton({
   className?: string | undefined;
   children?: ReactNode;
 } & Omit<
-  ComponentProps<typeof SidebarMenuButton>,
-  "children" | "className" | "tooltip" | "isActive" | "aria-label"
+  ComponentProps<typeof Button>,
+  "children" | "className" | "aria-label" | "size" | "variant"
 >) {
   return (
     <SharedTooltipTrigger
       render={
-        <SidebarMenuButton
-          size="icon"
+        <Button
+          size="icon-micro"
+          variant="ghost-muted"
           type="button"
           aria-label={label}
           {...rest}
-          className={cn("relative size-7 shrink-0 not-pointer-fine:overflow-visible", className)}
+          className={className}
         />
       }
       label={tooltip}
     >
       {children}
-      <span
-        aria-hidden
-        className="absolute left-1/2 top-1/2 -z-10 size-[max(100%,3rem)] -translate-1/2 pointer-fine:hidden"
-      />
     </SharedTooltipTrigger>
   );
 }

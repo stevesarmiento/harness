@@ -65,6 +65,8 @@ interface ProjectScriptsControlProps {
   fileScripts?: ReadonlyArray<T3ProjectFileScript>;
   onActionsMenuOpen?: () => void;
   preferredScriptId?: string | null;
+  /** Fork: render actions directly inside a parent menu instead of adding another trigger. */
+  renderMode?: "toolbar" | "menu-items";
   onRunScript?: ((script: ProjectScript) => void) | undefined;
   onAddScript: (
     input: NewProjectScriptInput,
@@ -85,6 +87,7 @@ export default function ProjectScriptsControl({
   fileScripts = NO_FILE_SCRIPTS,
   onActionsMenuOpen,
   preferredScriptId = null,
+  renderMode = "toolbar",
   onRunScript,
   onAddScript,
   onUpdateScript,
@@ -270,7 +273,10 @@ export default function ProjectScriptsControl({
 
   return (
     <>
-      {primaryScript ? (
+      {/* Fork: Forma's header actions menu renders the script rows inline. */}
+      {renderMode === "menu-items" ? (
+        scriptItems
+      ) : primaryScript ? (
         <ActionGroup
           role="group"
           aria-label={gt`Project scripts`}

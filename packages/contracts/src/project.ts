@@ -17,6 +17,7 @@ import {
   TrimmedString,
   type UnknownUnionMember,
 } from "./baseSchemas.ts";
+import { ServerLocalAgentInventory } from "./localAgents.ts";
 
 const PROJECT_SEARCH_ENTRIES_MAX_LIMIT = 200;
 const PROJECT_SEARCH_CONTENTS_MAX_LIMIT = 500;
@@ -350,6 +351,13 @@ export const ProjectListEntriesResult = Schema.Struct({
 });
 export type ProjectListEntriesResult = typeof ProjectListEntriesResult.Type;
 
+export const ProjectLocalAgentInventoryInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+});
+export type ProjectLocalAgentInventoryInput = typeof ProjectLocalAgentInventoryInput.Type;
+
+export const ProjectLocalAgentInventoryResult = ServerLocalAgentInventory;
+export type ProjectLocalAgentInventoryResult = typeof ProjectLocalAgentInventoryResult.Type;
 // Untracked files git ignores. Wholly ignored folders such as `node_modules`
 // are left out, so the list stays small enough to pick from.
 export const ProjectListIgnoredFilesInput = Schema.Struct({
@@ -576,10 +584,53 @@ export const ProjectWriteFileInput = Schema.Struct({
 export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;
 
 export const ProjectWriteFileResult = Schema.Struct({
-  relativePath: Schema.NonEmptyString,
+  relativePath: TrimmedNonEmptyString,
 });
 export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
 
+const ProjectMutationRelativePath = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH),
+);
+
+export const ProjectCreateDirectoryInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+  relativePath: ProjectMutationRelativePath,
+});
+export type ProjectCreateDirectoryInput = typeof ProjectCreateDirectoryInput.Type;
+
+export const ProjectCreateDirectoryResult = Schema.Struct({
+  relativePath: ProjectMutationRelativePath,
+});
+export type ProjectCreateDirectoryResult = typeof ProjectCreateDirectoryResult.Type;
+
+export const ProjectRenameEntryInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+  fromRelativePath: ProjectMutationRelativePath,
+  toRelativePath: ProjectMutationRelativePath,
+});
+export type ProjectRenameEntryInput = typeof ProjectRenameEntryInput.Type;
+
+export const ProjectRenameEntryResult = Schema.Struct({
+  fromRelativePath: ProjectMutationRelativePath,
+  toRelativePath: ProjectMutationRelativePath,
+  kind: ProjectEntryKind,
+});
+export type ProjectRenameEntryResult = typeof ProjectRenameEntryResult.Type;
+
+export const ProjectDeleteEntryInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+  relativePath: ProjectMutationRelativePath,
+  recursive: Schema.Boolean,
+});
+export type ProjectDeleteEntryInput = typeof ProjectDeleteEntryInput.Type;
+
+export const ProjectDeleteEntryResult = Schema.Struct({
+  relativePath: ProjectMutationRelativePath,
+  kind: ProjectEntryKind,
+});
+export type ProjectDeleteEntryResult = typeof ProjectDeleteEntryResult.Type;
+
+/** The environment's Scratch project, created on first request. */
 export const ProjectEnsureScratchResult = Schema.Struct({
   projectId: ProjectId,
 });
@@ -632,3 +683,37 @@ export class ProjectWriteFileError extends Schema.TaggedError<ProjectWriteFileEr
     } as any);
   }
 }
+
+export class ProjectLocalAgentInventoryError extends Schema.TaggedError<ProjectLocalAgentInventoryError>()(
+  "ProjectLocalAgentInventoryError",
+  {
+    message: TrimmedNonEmptyString,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}
+
+const ProjectMutationErrorFields = {
+  cwd: Schema.optional(TrimmedNonEmptyString),
+  relativePath: Schema.optional(TrimmedNonEmptyString),
+  message: TrimmedNonEmptyString,
+  cause: Schema.optional(Schema.Defect()),
+};
+
+export class ProjectCreateDirectoryError extends Schema.TaggedError<ProjectCreateDirectoryError>()(
+  "ProjectCreateDirectoryError",
+  ProjectMutationErrorFields,
+) {}
+
+export class ProjectRenameEntryError extends Schema.TaggedError<ProjectRenameEntryError>()(
+  "ProjectRenameEntryError",
+  {
+    ...ProjectMutationErrorFields,
+    fromRelativePath: Schema.optional(TrimmedNonEmptyString),
+    toRelativePath: Schema.optional(TrimmedNonEmptyString),
+  },
+) {}
+
+export class ProjectDeleteEntryError extends Schema.TaggedError<ProjectDeleteEntryError>()(
+  "ProjectDeleteEntryError",
+  ProjectMutationErrorFields,
+) {}
